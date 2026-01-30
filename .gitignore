@@ -1,0 +1,90 @@
+# ======================
+# Dependencies
+# ======================
+node_modules/
+
+# ======================
+# Build outputs
+# ======================
+dist/
+dist-ssr/
+*.local
+web-ext-artifacts/
+
+# ======================
+# Package archives
+# ======================
+*.zip
+*.crx
+*.xpi
+
+# ======================
+# Logs
+# ======================
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# ======================
+# Editor & IDE
+# ======================
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# ======================
+# OS files
+# ======================
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ======================
+# Development docs (not needed for end users)
+# ======================
+PLANNING.md
+PRD.md
+TODO.md
+NOTES.md
+docs/internal/
+
+# ======================
+# AI Assistant artifacts
+# ======================
+.claude/
+.cursor/
+.copilot/
+
+# ======================
+# Environment & secrets (should never be committed)
+# ======================
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ======================
+# Test & coverage
+# ======================
+coverage/
+.nyc_output/
+*.lcov
+
+# ======================
+# Misc
+# ======================
+*.tmp
+*.temp
+*.bak
+*.backup
