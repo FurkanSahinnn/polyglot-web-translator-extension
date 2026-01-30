@@ -175,48 +175,25 @@ Configure translation preferences in Settings:
 
 1. **Context Menu**: Select text → Right-click → "Translate with Polyglot"
 2. **Keyboard Shortcut**: Select text → Press `Ctrl+Shift+T` (or `Cmd+Shift+T` on Mac)
-3. **Floating Button** (Phase 3): Select text → Click the translate button that appears
 
 ### View Translation History
 
 Open the side panel from the extension icon to view your translation history.
 
-## Development Status
+## What's Included
 
-### ✅ Phase 1: MVP (Complete)
-- [x] Project setup (Vite, TypeScript, React)
-- [x] Manifest V3 configuration
-- [x] Popup UI
-- [x] Options page UI
-- [x] Background service worker
-- [x] Content script
-- [x] OpenAI provider integration
+This extension comes fully loaded with:
 
-### ✅ Phase 2: Multi-Provider (Complete)
-- [x] Claude integration
-- [x] Gemini integration
-- [x] OpenRouter integration
-- [x] Provider management system
-- [x] Provider switching UI
-- [x] Modern translation popup (React + Shadow DOM)
-- [x] 79 AI models across all providers
+| Category | Features |
+|----------|----------|
+| **AI Providers** | Google Gemini, OpenAI (GPT-4), Anthropic Claude, OpenRouter (100+ models) |
+| **Translation Triggers** | Context menu, Keyboard shortcut (Ctrl+Shift+T), Text selection |
+| **Display Options** | Inline popup, Side panel, Translation history |
+| **Customization** | Dark/Light/Auto theme, Multi-language UI (EN/TR) |
+| **Browser Support** | Chrome, Edge, Firefox |
+| **Privacy** | Local storage only, No data collection, Direct API calls |
 
-### 🔄 Phase 3: Enhanced UX (In Progress)
-- [ ] Side panel implementation
-- [ ] Translation history UI
-- [ ] Floating button trigger
-- [x] Inline popup with React + Shadow DOM
-- [x] Keyboard shortcuts (Ctrl+Shift+T)
-- [x] Context menu translation
-- [x] Copy to clipboard
-- [x] Dark mode support
-
-### 📋 Phase 4: Polish & Launch (Planned)
-- [ ] Cross-browser testing
-- [ ] Performance optimization
-- [ ] Security audit
-- [ ] Chrome Web Store submission
-- [ ] Firefox Add-ons submission
+> 📋 For detailed development roadmap and planned features, see [PHASES.md](PHASES.md)
 
 ## Security
 
@@ -256,6 +233,7 @@ If you find this project useful and want to support its development:
 - 🐙 **GitHub**: [FurkanSahinnn/polyglot-web-translator-extension](https://github.com/FurkanSahinnn/polyglot-web-translator-extension)
 - ☕ **Buy Me a Coffee**: [buymeacoffee.com/furkansahinnn](https://buymeacoffee.com/furkansahinnn)
 - 📜 **Privacy Policy**: [PRIVACY.md](PRIVACY.md)
+- 📋 **Development Roadmap**: [PHASES.md](PHASES.md)
 
 ---
 
