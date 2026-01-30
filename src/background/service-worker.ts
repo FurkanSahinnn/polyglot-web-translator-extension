@@ -189,7 +189,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
             // Show error notification to user
             chrome.notifications?.create({
               type: 'basic',
-              iconUrl: 'icons/polyglot_web_translator_logo_dark_theme.png',
+              iconUrl: 'icons/icons-dark-theme/icon128.png',
               title: 'Translation Failed',
               message: 'Cannot translate on this page. Try refreshing the page.'
             });

@@ -232,7 +232,7 @@ If you find this project useful and want to support its development:
 
 - 🐙 **GitHub**: [FurkanSahinnn/polyglot-web-translator-extension](https://github.com/FurkanSahinnn/polyglot-web-translator-extension)
 - ☕ **Buy Me a Coffee**: [buymeacoffee.com/furkansahinnn](https://buymeacoffee.com/furkansahinnn)
-- 📜 **Privacy Policy**: [PRIVACY.md](PRIVACY.md)
+- 📜 **Privacy Policy**: [PRIVACY.md](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/blob/main/PRIVACY.md)
 - 📋 **Development Roadmap**: [PHASES.md](PHASES.md)
 
 ---
