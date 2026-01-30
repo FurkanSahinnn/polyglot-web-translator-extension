@@ -51,8 +51,9 @@ This software is provided **"AS-IS"** under the MIT License without warranty of 
 
 ## 🔗 Links
 
-- **Source Code:** [GitHub Repository](https://github.com/user/polyglot-web-translator)
-- **Report Issues:** [GitHub Issues](https://github.com/user/polyglot-web-translator/issues)
+- **Source Code:** [GitHub Repository](https://github.com/FurkanSahinnn/polyglot-web-translator-extension)
+- **Report Issues:** [GitHub Issues](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/issues)
+- **Support:** [Buy Me a Coffee](https://buymeacoffee.com/furkansahinnn)
 - **License:** [MIT License](LICENSE)
 
 ---
@@ -121,8 +122,9 @@ Bu yazılım, açık veya zımni herhangi bir garanti olmaksızın MIT Lisansı 
 
 ## 🔗 Bağlantılar
 
-- **Kaynak Kodu:** [GitHub Deposu](https://github.com/user/polyglot-web-translator)
-- **Sorun Bildirin:** [GitHub Issues](https://github.com/user/polyglot-web-translator/issues)
+- **Kaynak Kodu:** [GitHub Deposu](https://github.com/FurkanSahinnn/polyglot-web-translator-extension)
+- **Sorun Bildirin:** [GitHub Issues](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/issues)
+- **Destek:** [Buy Me a Coffee](https://buymeacoffee.com/furkansahinnn)
 - **Lisans:** [MIT Lisansı](LICENSE)
 
 ---

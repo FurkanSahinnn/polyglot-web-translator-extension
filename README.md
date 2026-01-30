@@ -1,6 +1,27 @@
 # Polyglot Web Translator
 
-Multi-provider AI translation browser extension for Chrome/Edge and Firefox. Translate selected text using Google Gemini, OpenAI, Anthropic Claude, or OpenRouter.
+<p align="center">
+  <img src="public/icons/polyglot_web_translator_logo_dark_theme.png" alt="Polyglot Web Translator Logo" width="128" height="128">
+</p>
+
+<p align="center">
+  <strong>Multi-provider AI translation browser extension for Chrome/Edge and Firefox.</strong><br>
+  Translate selected text using Google Gemini, OpenAI, Anthropic Claude, or OpenRouter.
+</p>
+
+<p align="center">
+  <a href="https://github.com/FurkanSahinnn/polyglot-web-translator-extension">
+    <img src="https://img.shields.io/github/stars/FurkanSahinnn/polyglot-web-translator-extension?style=social" alt="GitHub Stars">
+  </a>
+  <a href="https://github.com/FurkanSahinnn/polyglot-web-translator-extension/blob/main/LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License">
+  </a>
+  <a href="https://buymeacoffee.com/furkansahinnn">
+    <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me A Coffee">
+  </a>
+</p>
+
+---
 
 ## Features
 
@@ -208,14 +229,36 @@ Open the side panel from the extension icon to view your translation history.
 
 This is an open-source project. Contributions are welcome!
 
+1. Fork the repository
+2. Create your feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add some amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
 ## License
 
-MIT License - see LICENSE file for details
+MIT License - see [LICENSE](LICENSE) file for details.
 
 ## Support
 
-For issues, questions, or feature requests, please open an issue on GitHub.
+For issues, questions, or feature requests, please [open an issue](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/issues) on GitHub.
+
+### ☕ Buy Me a Coffee
+
+If you find this project useful and want to support its development:
+
+<a href="https://buymeacoffee.com/furkansahinnn" target="_blank">
+  <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50">
+</a>
+
+## Links
+
+- 🐙 **GitHub**: [FurkanSahinnn/polyglot-web-translator-extension](https://github.com/FurkanSahinnn/polyglot-web-translator-extension)
+- ☕ **Buy Me a Coffee**: [buymeacoffee.com/furkansahinnn](https://buymeacoffee.com/furkansahinnn)
+- 📜 **Privacy Policy**: [PRIVACY.md](PRIVACY.md)
 
 ---
 
-**Note**: Polyglot Web Translator has completed Phase 1-2 development. All 4 AI providers (Gemini, OpenAI, Claude, OpenRouter) are fully integrated with 79 models available. Phase 3 enhanced UX features are in progress.
+<p align="center">
+  Made with ❤️ by <a href="https://github.com/FurkanSahinnn">Furkan Şahin</a>
+</p>
