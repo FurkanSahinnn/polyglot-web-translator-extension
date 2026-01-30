@@ -19,6 +19,79 @@ import { validateGeminiKey, validateOpenAIKey, validateClaudeKey, validateOpenRo
 
 console.log('Polyglot Web Translator: Background service worker loaded');
 
+// ======================
+// Security: Rate Limiting
+// ======================
+const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
+const RATE_LIMIT_WINDOW_MS = 60000; // 1 minute
+
+// Different limits for different operations
+const RATE_LIMITS: Record<string, number> = {
+  translate: 30,           // 30 translations per minute
+  validate_gemini: 10,     // 10 validations per minute per provider
+  validate_openai: 10,
+  validate_claude: 10,
+  validate_openrouter: 10,
+  default: 20              // Default limit
+};
+
+function checkRateLimit(key: string): boolean {
+  const now = Date.now();
+  const entry = rateLimitMap.get(key);
+  const maxRequests = RATE_LIMITS[key] || RATE_LIMITS.default;
+  
+  if (!entry || now > entry.resetTime) {
+    rateLimitMap.set(key, { count: 1, resetTime: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  
+  if (entry.count >= maxRequests) {
+    return false;
+  }
+  
+  entry.count++;
+  return true;
+}
+
+// ======================
+// Security: Input Validation
+// ======================
+const API_KEY_PATTERNS: Record<string, RegExp> = {
+  gemini: /^[A-Za-z0-9_-]{30,50}$/, // Google API keys
+  openai: /^sk-[A-Za-z0-9_-]{40,60}$/, // OpenAI keys start with sk-
+  claude: /^sk-ant-[A-Za-z0-9_-]{80,120}$/, // Anthropic keys start with sk-ant-
+  openrouter: /^sk-or-[A-Za-z0-9_-]{40,80}$/ // OpenRouter keys start with sk-or-
+};
+
+function validateApiKeyFormat(provider: string, apiKey: string): { valid: boolean; error?: string } {
+  if (!apiKey || typeof apiKey !== 'string') {
+    return { valid: false, error: 'API key is required' };
+  }
+  
+  const trimmedKey = apiKey.trim();
+  
+  if (trimmedKey.length < 20) {
+    return { valid: false, error: 'API key is too short' };
+  }
+  
+  if (trimmedKey.length > 200) {
+    return { valid: false, error: 'API key is too long' };
+  }
+  
+  // Check for common invalid characters (potential injection)
+  if (/[<>"'`;&|]/.test(trimmedKey)) {
+    return { valid: false, error: 'API key contains invalid characters' };
+  }
+  
+  // Provider-specific format validation (warning only, don't block)
+  const pattern = API_KEY_PATTERNS[provider];
+  if (pattern && !pattern.test(trimmedKey)) {
+    console.warn(`API key for ${provider} doesn't match expected format - proceeding anyway`);
+  }
+  
+  return { valid: true };
+}
+
 // Create context menu immediately when service worker loads
 createContextMenu();
 
@@ -151,12 +224,54 @@ chrome.commands.onCommand.addListener(async (command) => {
 });
 
 /**
+ * Verify message sender is from extension context
+ */
+function isValidExtensionSender(sender: chrome.runtime.MessageSender): boolean {
+  // Must have an ID matching our extension
+  if (!sender.id || sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  
+  // If from a tab, must be from extension pages (popup, options, sidepanel)
+  // Content scripts will have sender.tab but that's expected
+  if (sender.url) {
+    const url = new URL(sender.url);
+    // Allow chrome-extension:// URLs (our extension pages)
+    if (url.protocol === 'chrome-extension:') {
+      return true;
+    }
+    // Allow content scripts (they have sender.tab)
+    if (sender.tab) {
+      return true;
+    }
+  }
+  
+  return true; // Default allow if from extension context
+}
+
+/**
  * Handle messages from content scripts and popup
  */
-chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
-  console.log('Background received message:', message.type);
+chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendResponse) => {
+  console.log('Background received message:', message.type, 'from:', sender.url || 'unknown');
+
+  // Verify sender is from our extension
+  if (!isValidExtensionSender(sender)) {
+    console.warn('Message rejected: invalid sender', sender);
+    sendResponse({ error: 'Unauthorized sender' });
+    return false;
+  }
 
   if (message.type === 'TRANSLATE') {
+    // Security: Rate limiting for translations (30 per minute)
+    if (!checkRateLimit('translate')) {
+      sendResponse({
+        success: false,
+        error: 'Too many translation requests. Please wait a moment.'
+      });
+      return true;
+    }
+    
     console.log('Processing TRANSLATE message...');
     handleTranslation(message.payload as TranslateMessagePayload)
       .then((response) => {
@@ -176,10 +291,22 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
   }
 
   if (message.type === 'GET_SETTINGS') {
-    storage
-      .get([STORAGE_KEYS.PREFERENCES, STORAGE_KEYS.API_KEYS])
-      .then((data) => sendResponse(data))
-      .catch((error) => sendResponse({ error: error.message }));
+    // Security: Only return API keys to extension pages, not content scripts
+    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
+    
+    if (isContentScript) {
+      // Content scripts only get preferences (no API keys)
+      storage
+        .get<{ preferences?: UserPreferences }>([STORAGE_KEYS.PREFERENCES])
+        .then((data) => sendResponse({ preferences: data.preferences }))
+        .catch((error) => sendResponse({ error: error.message }));
+    } else {
+      // Extension pages (popup, options, sidepanel) get full settings
+      storage
+        .get([STORAGE_KEYS.PREFERENCES, STORAGE_KEYS.API_KEYS])
+        .then((data) => sendResponse(data))
+        .catch((error) => sendResponse({ error: error.message }));
+    }
 
     return true;
   }
@@ -194,6 +321,15 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
   }
 
   if (message.type === 'DELETE_HISTORY_ENTRY') {
+    // Security: Only allow history deletion from extension pages
+    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
+    
+    if (isContentScript) {
+      console.warn('History deletion rejected from content script');
+      sendResponse({ success: false, error: 'Unauthorized' });
+      return true;
+    }
+    
     const { id } = message.payload as { id: string };
 
     storage
@@ -210,6 +346,15 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
   }
 
   if (message.type === 'CLEAR_HISTORY') {
+    // Security: Only allow history clearing from extension pages
+    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
+    
+    if (isContentScript) {
+      console.warn('History clearing rejected from content script');
+      sendResponse({ success: false, error: 'Unauthorized' });
+      return true;
+    }
+    
     storage
       .set({ [STORAGE_KEYS.HISTORY]: [] })
       .then(() => sendResponse({ success: true }))
@@ -219,7 +364,31 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
   }
 
   if (message.type === 'VALIDATE_API_KEY') {
+    // Security: Only allow API key validation from extension pages, not content scripts
+    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
+    
+    if (isContentScript) {
+      console.warn('API key validation rejected from content script');
+      sendResponse({ valid: false, error: 'Unauthorized: API key validation not allowed from content scripts' });
+      return true;
+    }
+    
     const { provider, apiKey, model } = message.payload as { provider: string; apiKey: string; model: string };
+    
+    // Security: Rate limiting - prevent brute force/spam
+    const rateLimitKey = `validate_${provider}`;
+    if (!checkRateLimit(rateLimitKey)) {
+      console.warn('Rate limit exceeded for API key validation');
+      sendResponse({ valid: false, error: 'Too many validation requests. Please wait a minute.' });
+      return true;
+    }
+    
+    // Security: Input validation - check key format
+    const formatCheck = validateApiKeyFormat(provider, apiKey);
+    if (!formatCheck.valid) {
+      sendResponse({ valid: false, error: formatCheck.error });
+      return true;
+    }
     
     validateApiKey(provider, apiKey, model)
       .then((result) => sendResponse(result))

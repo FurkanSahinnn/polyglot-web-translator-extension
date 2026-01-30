@@ -57,7 +57,15 @@ PLANNING.md
 PRD.md
 TODO.md
 NOTES.md
+PHASES.md
 docs/internal/
+
+# ======================
+# Security audit reports (internal use only)
+# ======================
+*_AUDIT.md
+*_SECURITY*.md
+SECURITY_AUDIT*.md
 
 # ======================
 # AI Assistant artifacts
