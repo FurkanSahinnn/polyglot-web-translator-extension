@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite build --watch --mode development",
     "build": "tsc && vite build --config vite.config.content.ts && vite build --config vite.config.background.ts && vite build",
-    "build:firefox": "vite build --mode firefox",
+    "build:chrome": "npm run build",
+    "build:firefox": "tsc && vite build --config vite.config.content.ts && vite build --config vite.config.background.ts && vite build && node scripts/prepare-firefox.js",
+    "build:all": "npm run build:chrome && npm run build:firefox",
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
     "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
