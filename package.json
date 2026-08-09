@@ -5,18 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite build --watch --mode development",
-    "build": "tsc && vite build --config vite.config.content.ts && vite build --config vite.config.background.ts && vite build",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true,maxRetries:5,retryDelay:200})\"",
+    "build": "tsc && vite build --config vite.config.content.ts && vite build --config vite.config.background.ts && vite build && node scripts/verify-build.js",
     "build:chrome": "npm run build",
-    "build:firefox": "tsc && vite build --config vite.config.content.ts && vite build --config vite.config.background.ts && vite build && node scripts/prepare-firefox.js",
+    "build:firefox": "npm run build && node scripts/prepare-firefox.js",
     "build:all": "npm run build:chrome && npm run build:firefox",
+    "build:debug": "tsc && vite build --mode development --config vite.config.content.ts && vite build --mode development --config vite.config.background.ts && vite build --mode development && node scripts/verify-build.js",
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
     "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
   },
   "dependencies": {
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "zustand": "^4.5.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.258",

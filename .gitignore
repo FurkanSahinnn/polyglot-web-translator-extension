@@ -73,6 +73,7 @@ SECURITY_AUDIT*.md
 .claude/
 .cursor/
 .copilot/
+.reports/
 
 # ======================
 # Environment & secrets (should never be committed)

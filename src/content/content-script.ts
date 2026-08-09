@@ -1,190 +1,216 @@
 /**
- * Content Script for AI Translator Extension
- * Handles text selection, UI injection, and translation display
+ * Content Script
+ *
+ * Watches for text selections, offers the floating trigger, and renders the
+ * translation card. Everything privileged (API keys, network calls, history)
+ * stays in the background worker — this file only ever sees preferences.
  */
 
 import { runtime } from '@/shared/browser-api';
+import { MAX_SELECTION_LENGTH, STORAGE_KEYS, DEFAULT_PREFERENCES } from '@/shared/constants';
+import { debug, errorMessage, reportError } from '@/shared/logger';
 import type {
   ExtensionMessage,
+  ShowTranslationUiPayload,
   TranslateMessagePayload,
-  TranslationResponsePayload
+  TranslationResponsePayload,
+  UserPreferences
 } from '@/shared/types';
 import { showTranslationPopup, hideTranslationPopup, isPopupShown } from './popup-renderer';
-import { showFloatingButton, hideFloatingButton, isFloatingButtonShown } from './floating-button-renderer';
+import {
+  showFloatingButton,
+  hideFloatingButton,
+  isFloatingButtonShown,
+  repositionFloatingButton
+} from './floating-button-renderer';
 
-console.log('AI Translator: Content script loaded');
+interface SettingsResponse {
+  preferences?: UserPreferences;
+  sidePanelOpen?: boolean;
+}
 
-let selectedText = '';
-let floatingButtonEnabled = true;
-let userPreferences: any = null;
-let floatingButtonTimeout: number | null = null;
-let isTranslating = false; // Flag to prevent popup from being hidden during translation
-
-// Load user preferences on init
-runtime.sendMessage({ type: 'GET_SETTINGS', payload: {} })
-  .then((settings: any) => {
-    userPreferences = settings.preferences || {};
-    floatingButtonEnabled = userPreferences.enableFloatingButton !== false;
-    console.log('AI Translator: Preferences loaded, floating button:', floatingButtonEnabled);
-  })
-  .catch(err => console.error('Failed to load preferences:', err));
+const SELECTION_DEBOUNCE_MS = 180;
 
 /**
- * Listen for text selection events
+ * Cap on the settings round-trip. Preferences are already mirrored locally and
+ * kept fresh by `storage.onChanged`, so this call only asks whether a side
+ * panel is open. Showing the card must never wait on the worker.
  */
-document.addEventListener('mouseup', handleTextSelection);
-document.addEventListener('keyup', (e) => {
-  // Handle keyboard selection (Shift + arrows, etc.)
-  if (e.shiftKey) {
-    handleTextSelection();
+const SETTINGS_PROBE_TIMEOUT_MS = 2500;
+
+let preferences: UserPreferences = DEFAULT_PREFERENCES;
+let selectedText = '';
+/** Live range for the current selection, used to keep the trigger anchored. */
+let selectionRange: Range | null = null;
+let floatingButtonTimeout: number | null = null;
+let repositionFrame: number | null = null;
+/** Suppresses the click-outside handler while a request is in flight. */
+let isTranslating = false;
+
+debug('content script loaded');
+
+// ---------------------------------------------------------------------------
+// Preferences
+// ---------------------------------------------------------------------------
+
+void loadPreferences();
+
+async function loadPreferences(): Promise<void> {
+  await refreshSettings();
+}
+
+/**
+ * Refresh the cached preferences and report whether a side panel is listening.
+ * Never rejects: a worker that is asleep, starting, or broken must not stop a
+ * translation from being shown.
+ */
+async function refreshSettings(): Promise<boolean> {
+  try {
+    const settings = await runtime.sendMessage<SettingsResponse>(
+      { type: 'GET_SETTINGS', payload: {} },
+      SETTINGS_PROBE_TIMEOUT_MS
+    );
+    if (settings?.preferences) {
+      preferences = { ...DEFAULT_PREFERENCES, ...settings.preferences };
+    }
+    return Boolean(settings?.sidePanelOpen);
+  } catch (error) {
+    debug('settings unavailable, using cached copy', errorMessage(error));
+    return false;
+  }
+}
+
+// Settings changes take effect without reloading the page.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes[STORAGE_KEYS.PREFERENCES]) return;
+
+  const next = changes[STORAGE_KEYS.PREFERENCES].newValue as UserPreferences | undefined;
+  if (!next) return;
+
+  preferences = { ...DEFAULT_PREFERENCES, ...next };
+  if (!preferences.enableFloatingButton) hideFloatingButton();
+});
+
+// ---------------------------------------------------------------------------
+// Selection tracking
+// ---------------------------------------------------------------------------
+
+document.addEventListener('mouseup', scheduleSelectionCheck);
+document.addEventListener('keyup', (event) => {
+  // Shift+arrows and Ctrl/Cmd+A are the keyboard ways to change a selection.
+  // A bare "a" is just typing, so it must not re-run selection handling.
+  const isSelectAll = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a';
+  if (event.shiftKey || isSelectAll) {
+    scheduleSelectionCheck();
   }
 });
 
-/**
- * Handle text selection
- */
-function handleTextSelection() {
+function scheduleSelectionCheck(): void {
+  if (floatingButtonTimeout !== null) {
+    clearTimeout(floatingButtonTimeout);
+    floatingButtonTimeout = null;
+  }
+  floatingButtonTimeout = window.setTimeout(handleTextSelection, SELECTION_DEBOUNCE_MS);
+}
+
+function readSelection(): { text: string; range: Range | null } {
   const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0) {
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    return { text: '', range: null };
+  }
+  return { text: selection.toString().trim(), range: selection.getRangeAt(0).cloneRange() };
+}
+
+function handleTextSelection(): void {
+  const { text, range } = readSelection();
+
+  if (!text || text.length > MAX_SELECTION_LENGTH) {
+    selectedText = '';
+    selectionRange = null;
     hideFloatingButton();
     return;
   }
 
-  const text = selection.toString().trim();
+  selectedText = text;
+  selectionRange = range;
 
-  if (text.length > 0 && text.length < 10000) {
-    selectedText = text;
-    console.log('Text selected (length:', text.length, '):', text.substring(0, 50));
-
-    // Show floating button near selection if enabled (with debounce)
-    if (floatingButtonEnabled && !isPopupShown()) {
-      // Clear any pending timeout
-      if (floatingButtonTimeout) {
-        clearTimeout(floatingButtonTimeout);
-      }
-
-      // Debounce to prevent flickering on rapid selection changes
-      floatingButtonTimeout = window.setTimeout(() => {
-        if (selectedText && !isPopupShown()) {
-          showFloatingButton(() => {
-            // Trigger translation when button is clicked
-            triggerTranslation();
-          });
-        }
-      }, 150);
-    }
-  } else {
-    selectedText = '';
-    // Clear timeout and hide button
-    if (floatingButtonTimeout) {
-      clearTimeout(floatingButtonTimeout);
-      floatingButtonTimeout = null;
-    }
-    hideFloatingButton();
-    if (text.length >= 10000) {
-      console.warn('Text too long for translation:', text.length, 'characters');
-    }
+  if (preferences.enableFloatingButton && !isPopupShown() && range) {
+    showFloatingButton(range.getBoundingClientRect(), triggerTranslation);
   }
 }
 
-/**
- * Trigger translation with current settings
- */
-function triggerTranslation() {
-  if (!selectedText) return;
+// ---------------------------------------------------------------------------
+// Triggering a translation
+// ---------------------------------------------------------------------------
 
-  runtime
-    .sendMessage({ type: 'GET_SETTINGS', payload: {} })
-    .then((settings: any) => {
-      const preferences = settings.preferences || {};
-      const provider = preferences.defaultProvider || 'gemini';
-      const model = preferences.selectedModels?.[provider] || 'gemini-2.5-flash';
-      handleTranslationRequest(
-        selectedText,
-        provider,
-        preferences.defaultTargetLang || 'en',
-        model
-      );
-    })
-    .catch(err => {
-      console.error('Failed to get settings:', err);
-    });
+async function triggerTranslation(): Promise<void> {
+  // Prefer whatever is selected right now; fall back to the last capture,
+  // because clicking the trigger can collapse the selection on some pages.
+  const live = readSelection();
+  const text = live.text || selectedText;
+  const range = live.range ?? selectionRange;
+
+  if (!text) return;
+
+  hideFloatingButton();
+
+  const sidePanelOpen = await refreshSettings();
+  const provider = preferences.defaultProvider;
+  await requestTranslation({
+    text,
+    provider,
+    targetLang: preferences.defaultTargetLang,
+    model: preferences.selectedModels?.[provider] ?? '',
+    anchor: range?.getBoundingClientRect() ?? null,
+    sidePanelOpen
+  });
 }
 
 /**
- * Listen for messages from background script
+ * The inline card is skipped only when the user asked for side-panel-only
+ * delivery *and* a side panel is actually open — otherwise a translation would
+ * complete with nothing visible.
  */
-chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
-  console.log('Content script received message:', message.type);
+function shouldShowInlineCard(sidePanelOpen: boolean): boolean {
+  return preferences.displayMode !== 'sidepanel' || !sidePanelOpen;
+}
 
-  if (message.type === 'SHOW_TRANSLATION_UI') {
-    const payload = message.payload as any;
-    handleTranslationRequest(payload.text, payload.provider, payload.targetLang, payload.model);
-    sendResponse({ received: true });
+function popupAnchor(anchor: DOMRect | null): { x: number; y: number } {
+  if (anchor && (anchor.width > 0 || anchor.height > 0)) {
+    return { x: anchor.left, y: anchor.bottom + 10 };
   }
+  return { x: window.innerWidth / 2 - 210, y: Math.max(24, window.innerHeight / 2 - 180) };
+}
 
-  if (message.type === 'TRANSLATE_SELECTION_COMMAND') {
-    if (selectedText) {
-      hideFloatingButton();
-      triggerTranslation();
+async function requestTranslation(options: {
+  text: string;
+  provider: UserPreferences['defaultProvider'];
+  targetLang: string;
+  model: string;
+  anchor: DOMRect | null;
+  sidePanelOpen: boolean;
+}): Promise<void> {
+  const { text, provider, targetLang, model, anchor, sidePanelOpen } = options;
+  const position = popupAnchor(anchor);
+  const inline = shouldShowInlineCard(sidePanelOpen);
+
+  const base = {
+    originalText: text,
+    provider,
+    targetLang,
+    position,
+    theme: preferences.theme,
+    language: preferences.language,
+    onRetry: () => {
+      void requestTranslation(options);
     }
-    sendResponse({ received: true });
-  }
-});
-
-/**
- * Get cursor position for popup placement
- * Note: Using fixed position, so we use viewport coordinates (no scroll offset)
- */
-function getPopupPosition(): { x: number; y: number } {
-  const selection = window.getSelection();
-  if (selection && selection.rangeCount > 0) {
-    const range = selection.getRangeAt(0);
-    const rect = range.getBoundingClientRect();
-    
-    // Position popup below the selection with some offset
-    // Using fixed position, so coordinates are relative to viewport
-    return {
-      x: rect.left,
-      y: rect.bottom + 10
-    };
-  }
-  
-  // Fallback to center of viewport
-  return {
-    x: window.innerWidth / 2 - 200,
-    y: window.innerHeight / 2 - 200
   };
-}
 
-/**
- * Request translation from background script
- */
-async function handleTranslationRequest(
-  text: string,
-  provider: string,
-  targetLang: string,
-  model: string
-) {
-  console.log('Requesting translation:', { text: text.substring(0, 50), provider, targetLang, model });
-
-  const position = getPopupPosition();
-
-  // Set translating flag to prevent popup from being hidden
   isTranslating = true;
 
-  // Get current theme and language from preferences
-  const currentTheme = userPreferences?.theme || 'auto';
-  const currentLanguage = userPreferences?.language || 'en';
-
-  // Show loading state
-  showTranslationPopup({
-    originalText: text,
-    isLoading: true,
-    position,
-    theme: currentTheme,
-    language: currentLanguage
-  });
+  if (inline) {
+    showTranslationPopup({ ...base, isLoading: true });
+  }
 
   try {
     const response = await runtime.sendMessage<TranslationResponsePayload>({
@@ -193,108 +219,149 @@ async function handleTranslationRequest(
         text,
         provider,
         targetLang,
-        model
-      } as TranslateMessagePayload
+        model,
+        origin: 'content'
+      } satisfies TranslateMessagePayload
     });
 
-    console.log('Translation response received:', response);
+    if (!inline) return;
 
-    // Check if we got a valid response
-    if (!response) {
-      throw new Error('No response from background script. Please reload the extension.');
-    }
-
-    if (response.success && response.result) {
-      // Show translation result
-      console.log('Showing translation result popup...');
+    if (response?.success && response.result) {
       showTranslationPopup({
-        originalText: text,
+        ...base,
+        isLoading: false,
         translation: response.result.translation,
-        isLoading: false,
-        provider: provider,
-        model: model,
-        position,
-        theme: currentTheme,
-        language: currentLanguage
+        dictionary: response.result.dictionary,
+        truncated: response.result.truncated,
+        model: response.result.model
       });
-      console.log('Translation popup should now be visible');
     } else {
-      // Show error
-      console.log('Showing error popup...');
       showTranslationPopup({
-        originalText: text,
+        ...base,
         isLoading: false,
-        error: response.error || 'Translation failed',
-        position,
-        theme: currentTheme,
-        language: currentLanguage
+        error: response?.error ?? 'Translation failed',
+        errorCode: response?.errorCode
       });
     }
   } catch (error) {
-    console.error('Translation request failed:', error);
-    // Show error
-    showTranslationPopup({
-      originalText: text,
-      isLoading: false,
-      error: 'Failed to connect to translation service',
-      position,
-      theme: currentTheme,
-      language: currentLanguage
-    });
+    reportError('translation request', error);
+    if (inline) {
+      showTranslationPopup({
+        ...base,
+        isLoading: false,
+        error:
+          'Could not reach the translation service. Reload the page or restart the extension.',
+        errorCode: 'unknown'
+      });
+    }
   } finally {
-    // Reset translating flag
     isTranslating = false;
   }
 }
 
-// Close popup when clicking outside
-document.addEventListener('mousedown', (e) => {
-  const target = e.target as HTMLElement;
+// ---------------------------------------------------------------------------
+// Messages from the background worker
+// ---------------------------------------------------------------------------
 
-  // Handle popup close - but not during active translation
-  if (isPopupShown() && !isTranslating) {
-    const popupRoot = document.getElementById('ai-translator-popup-root');
-    if (popupRoot && !popupRoot.contains(target)) {
-      hideTranslationPopup();
-    }
+chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
+  if (message.type === 'SHOW_TRANSLATION_UI') {
+    const payload = message.payload as ShowTranslationUiPayload;
+    const range = readSelection().range ?? selectionRange;
+
+    void refreshSettings().then((sidePanelOpen) =>
+      requestTranslation({
+        text: payload.text,
+        provider: payload.provider,
+        targetLang: payload.targetLang,
+        model: payload.model,
+        anchor: range?.getBoundingClientRect() ?? null,
+        sidePanelOpen
+      })
+    );
+
+    sendResponse({ received: true });
+    return false;
   }
 
-  // Handle floating button close (but not if clicking the button itself)
-  if (isFloatingButtonShown()) {
-    const buttonRoot = document.getElementById('ai-translator-floating-btn-root');
-    if (buttonRoot && !buttonRoot.contains(target)) {
-      hideFloatingButton();
-    }
+  if (message.type === 'TRANSLATE_SELECTION_COMMAND') {
+    void triggerTranslation();
+    sendResponse({ received: true });
+    return false;
   }
+
+  return false;
 });
 
-// Close popup/button on Escape key
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    if (isPopupShown()) {
-      hideTranslationPopup();
+// ---------------------------------------------------------------------------
+// Dismissal
+// ---------------------------------------------------------------------------
+
+document.addEventListener(
+  'mousedown',
+  (event) => {
+    const target = event.target as Node | null;
+
+    if (isPopupShown() && !isTranslating) {
+      const popupRoot = document.getElementById('polyglot-popup-root');
+      if (popupRoot && target && !popupRoot.contains(target)) {
+        hideTranslationPopup();
+      }
     }
+
     if (isFloatingButtonShown()) {
-      hideFloatingButton();
+      const buttonRoot = document.getElementById('polyglot-trigger-root');
+      if (buttonRoot && target && !buttonRoot.contains(target)) {
+        hideFloatingButton();
+      }
     }
-  }
+  },
+  true
+);
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (isPopupShown()) hideTranslationPopup();
+  if (isFloatingButtonShown()) hideFloatingButton();
 });
 
-// Hide floating button on scroll
-let scrollTimeout: number | null = null;
-document.addEventListener('scroll', () => {
-  if (isFloatingButtonShown()) {
+// ---------------------------------------------------------------------------
+// Keep the trigger anchored while the page moves
+// ---------------------------------------------------------------------------
+
+function syncFloatingButtonPosition(): void {
+  if (!isFloatingButtonShown()) return;
+
+  if (!selectionRange) {
     hideFloatingButton();
+    return;
   }
 
-  // Clear selection after scroll
-  if (scrollTimeout) {
-    clearTimeout(scrollTimeout);
-  }
-  scrollTimeout = window.setTimeout(() => {
-    selectedText = '';
-  }, 100);
-}, { passive: true });
+  const rect = selectionRange.getBoundingClientRect();
+  const offScreen =
+    rect.bottom < 0 ||
+    rect.top > window.innerHeight ||
+    rect.right < 0 ||
+    rect.left > window.innerWidth ||
+    (rect.width === 0 && rect.height === 0);
 
-// Export for testing
-export { handleTextSelection, handleTranslationRequest, triggerTranslation };
+  if (offScreen) {
+    hideFloatingButton();
+    return;
+  }
+
+  repositionFloatingButton(rect);
+}
+
+function onViewportChange(): void {
+  if (repositionFrame !== null) return;
+  repositionFrame = window.requestAnimationFrame(() => {
+    repositionFrame = null;
+    syncFloatingButtonPosition();
+  });
+}
+
+// `capture` catches scrolling inside nested containers too, not just the page.
+document.addEventListener('scroll', onViewportChange, { passive: true, capture: true });
+window.addEventListener('resize', onViewportChange, { passive: true });
+
+export { handleTextSelection, triggerTranslation };

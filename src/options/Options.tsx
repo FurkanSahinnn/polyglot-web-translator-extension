@@ -1,1307 +1,1281 @@
-import { useState, useEffect, useCallback } from 'react';
-import { storage } from '@/shared/browser-api';
-import { STORAGE_KEYS, PROVIDERS, DEFAULT_PREFERENCES, COMMON_LANGUAGES } from '@/shared/constants';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { storage, supportsSidePanel, supportsSidebarAction } from '@/shared/browser-api';
+import {
+  COMMON_LANGUAGES,
+  DEFAULT_PREFERENCES,
+  PROVIDERS,
+  PROVIDER_IDS,
+  STORAGE_KEYS
+} from '@/shared/constants';
 import { useTheme } from '@/shared/useTheme';
 import { useLanguage } from '@/shared/useLanguage';
-import { languageNames, type LanguageCode } from '@/shared/i18n';
-import type { 
-  UserPreferences, 
-  ApiKeys, 
-  ProviderType, 
-  DynamicModels, 
-  DynamicModelItem,
-  GeminiModelResponse,
-  OpenRouterModelResponse,
-  OpenAIModelResponse,
-  AnthropicModelResponse
-} from '@/shared/types';
+import { languageNames, type LanguageCode, type TranslationKeys } from '@/shared/i18n';
+import { reportError } from '@/shared/logger';
+import { cn } from '@/shared/cn';
+import {
+  AlertIcon,
+  CheckCircleIcon,
+  CoffeeIcon,
+  ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
+  GitHubIcon,
+  KeyIcon,
+  ProviderLogo,
+  RefreshIcon,
+  SearchIcon,
+  ShieldIcon,
+  SlidersIcon,
+  SparkleIcon,
+  SpinnerIcon
+} from '@/shared/icons';
+import {
+  Badge,
+  Button,
+  Callout,
+  Card,
+  CardHeader,
+  Field,
+  IconButton,
+  Modal,
+  Select,
+  TextInput,
+  Toggle
+} from '@/shared/ui';
+import { isProviderReady, useProviderSetup, type ProviderState } from './useProviderSetup';
+import type { ModelSelectionMode, ProviderType, UserPreferences } from '@/shared/types';
 
-// Popüler model prefixleri (sıralama için)
-const POPULAR_MODEL_PREFIXES = ['gpt-4', 'gpt-4o', 'claude-3', 'gemini', 'llama-3'];
+type Tab = 'providers' | 'preferences';
 
-// Filtrelenecek model ID/isim kalıpları (chat dışı modeller)
-const NON_CHAT_MODEL_PATTERNS = [
-  'embedding', 'embed', 'tts', 'whisper', 'audio', 'diffusion', 
-  'flux', 'dall-e', 'realtime', 'aqa', 'vision-preview', 'moderation'
-];
+type FormatMessage = (template: string, params?: Record<string, string | number>) => string;
+
+/** Above this many models a plain <select> becomes unusable. */
+const MODEL_FILTER_THRESHOLD = 12;
+
+/**
+ * Where the browser lets the user rebind extension shortcuts. Each engine uses
+ * its own scheme, and Edge refuses to open the `chrome://` spelling.
+ */
+function shortcutsUrl(): string {
+  const agent = navigator.userAgent;
+  if (agent.includes('Edg/')) return 'edge://extensions/shortcuts';
+  if (agent.includes('Firefox/')) return 'about:addons';
+  return 'chrome://extensions/shortcuts';
+}
+
+const SHORTCUTS_URL = shortcutsUrl();
 
 export default function Options() {
-  const [activeTab, setActiveTab] = useState<'providers' | 'preferences'>('providers');
-  const [apiKeys, setApiKeys] = useState<ApiKeys>({});
+  const [tab, setTab] = useState<Tab>('providers');
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [isLoading, setIsLoading] = useState(true);
-  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-  const [validatingKeys, setValidatingKeys] = useState<Record<string, boolean>>({});
-  
-  // Theme hook
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
+  /**
+   * Decided once, when settings first load. It must not track `anyConfigured`,
+   * or typing the very first character of a key would close the wizard the user
+   * is standing in. `null` means "not decided yet".
+   */
+  const [wizardActive, setWizardActive] = useState<boolean | null>(null);
+
   const { isDark, setTheme } = useTheme();
-  
-  // Language hook
-  const { t, setLanguage } = useLanguage();
-  
-  // Dinamik model state'leri
-  const [dynamicModels, setDynamicModels] = useState<DynamicModels>({});
-  const [fetchingModels, setFetchingModels] = useState<Record<string, boolean>>({});
-  const [modelFetchErrors, setModelFetchErrors] = useState<Record<string, string>>({});
+  const { t, setLanguage, formatMessage } = useLanguage();
 
-  // Track if initial model fetch has been done
-  const [initialFetchDone, setInitialFetchDone] = useState(false);
-  
-  // Privacy modal state
-  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
-
+  const preferencesRef = useRef(preferences);
   useEffect(() => {
-    loadSettings();
-  }, []);
+    preferencesRef.current = preferences;
+  }, [preferences]);
 
-  const loadSettings = async () => {
-    try {
-      const data = await storage.get<{ 
-        apiKeys: ApiKeys; 
-        preferences: UserPreferences;
-        dynamicModels: DynamicModels;
-      }>([
-        STORAGE_KEYS.API_KEYS,
-        STORAGE_KEYS.PREFERENCES,
-        STORAGE_KEYS.DYNAMIC_MODELS
-      ]);
-
-      const loadedApiKeys = data.apiKeys || {};
-      const loadedPreferences = data.preferences || DEFAULT_PREFERENCES;
-      const loadedDynamicModels = data.dynamicModels || {};
-
-      setApiKeys(loadedApiKeys);
-      setPreferences(loadedPreferences);
-      setDynamicModels(loadedDynamicModels);
-      
-      // Return loaded data for initial fetch
-      return { apiKeys: loadedApiKeys, dynamicModels: loadedDynamicModels };
-    } catch (error) {
-      console.error('Failed to load settings:', error);
-      return null;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Auto-fetch models on initial load
-  useEffect(() => {
-    if (!isLoading && !initialFetchDone) {
-      setInitialFetchDone(true);
-      
-      // Fetch models for providers with saved API keys
-      const fetchAllModels = async () => {
-        // OpenRouter: Always fetch (no key required)
-        if (!dynamicModels.openrouter || dynamicModels.openrouter.length === 0) {
-          fetchOpenRouterModels();
-        }
-        
-        // Gemini: Fetch if key exists
-        if (apiKeys.gemini && (!dynamicModels.gemini || dynamicModels.gemini.length === 0)) {
-          fetchGeminiModels(apiKeys.gemini);
-        }
-        
-        // OpenAI: Fetch if key exists
-        if (apiKeys.openai && (!dynamicModels.openai || dynamicModels.openai.length === 0)) {
-          fetchOpenAIModels(apiKeys.openai);
-        }
-        
-        // Anthropic: Fetch if key exists
-        if (apiKeys.claude && (!dynamicModels.claude || dynamicModels.claude.length === 0)) {
-          fetchAnthropicModels(apiKeys.claude);
-        }
-      };
-      
-      fetchAllModels();
-    }
-  }, [isLoading, initialFetchDone, apiKeys, dynamicModels]);
-
-  /**
-   * Gemini modelleri çek
-   */
-  const fetchGeminiModels = useCallback(async (apiKey: string) => {
-    if (!apiKey || !apiKey.trim()) {
-      setModelFetchErrors(prev => ({ ...prev, gemini: t.options.apiKeyRequired }));
-      return;
-    }
-
-    setFetchingModels(prev => ({ ...prev, gemini: true }));
-    setModelFetchErrors(prev => ({ ...prev, gemini: '' }));
-
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey.trim()}`;
-      const response = await fetch(url);
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error?.message || `HTTP ${response.status}`);
-      }
-
-      const data: GeminiModelResponse = await response.json();
-      
-      // Filtreleme: generateContent desteklemeli + embedding/aqa içermemeli
-      const filteredModels: DynamicModelItem[] = data.models
-        .filter(model => {
-          const modelId = model.name.replace('models/', '').toLowerCase();
-          
-          // generateContent desteği zorunlu
-          if (!model.supportedGenerationMethods?.includes('generateContent')) {
-            return false;
-          }
-          
-          // embedding ve aqa modelleri hariç
-          if (modelId.includes('embedding') || modelId.includes('aqa')) {
-            return false;
-          }
-          
-          return true;
-        })
-        .map(model => ({
-          value: model.name.replace('models/', ''),
-          label: model.displayName || model.name.replace('models/', '')
-        }))
-        // Gemini Pro ve Flash modelleri üste al
-        .sort((a, b) => {
-          const aId = a.value.toLowerCase();
-          const bId = b.value.toLowerCase();
-          const aIsPopular = aId.includes('gemini-2') || aId.includes('gemini-1.5');
-          const bIsPopular = bId.includes('gemini-2') || bId.includes('gemini-1.5');
-          if (aIsPopular && !bIsPopular) return -1;
-          if (!aIsPopular && bIsPopular) return 1;
-          return a.label.localeCompare(b.label);
-        });
-
-      setDynamicModels(prev => ({ ...prev, gemini: filteredModels }));
-      
-      // Storage'a kaydet
-      const currentDynamic = await storage.get<{ dynamicModels: DynamicModels }>([STORAGE_KEYS.DYNAMIC_MODELS]);
-      await storage.set({
-        [STORAGE_KEYS.DYNAMIC_MODELS]: {
-          ...currentDynamic.dynamicModels,
-          gemini: filteredModels
-        }
-      });
-
-      console.log(`Gemini: ${filteredModels.length} chat model yüklendi`);
-    } catch (error: any) {
-      console.error('Gemini model fetch hatası:', error);
-      setModelFetchErrors(prev => ({ 
-        ...prev, 
-        gemini: error.message || 'Modeller yüklenemedi' 
-      }));
-    } finally {
-      setFetchingModels(prev => ({ ...prev, gemini: false }));
-    }
-  }, []);
-
-  /**
-   * OpenRouter modelleri çek
-   */
-  const fetchOpenRouterModels = useCallback(async () => {
-    setFetchingModels(prev => ({ ...prev, openrouter: true }));
-    setModelFetchErrors(prev => ({ ...prev, openrouter: '' }));
-
-    try {
-      const url = 'https://openrouter.ai/api/v1/models';
-      const response = await fetch(url);
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error?.message || `HTTP ${response.status}`);
-      }
-
-      const data: OpenRouterModelResponse = await response.json();
-      
-      // Filtreleme: Sadece text chat modelleri
-      const filteredModels = data.data.filter(model => {
-        const idLower = model.id.toLowerCase();
-        const nameLower = (model.name || '').toLowerCase();
-        
-        // Non-chat model kalıpları
-        const isNonChat = NON_CHAT_MODEL_PATTERNS.some(pattern => 
-          idLower.includes(pattern) || nameLower.includes(pattern)
-        );
-        if (isNonChat) return false;
-        
-        // Architecture kontrolü - text->image modelleri hariç
-        if (model.architecture?.modality) {
-          const modality = model.architecture.modality.toLowerCase();
-          if (modality.includes('image') || modality.includes('audio')) {
-            return false;
-          }
-        }
-        
-        return true;
-      });
-
-      // Sıralama: Popüler modeller üstte, diğerleri alfabetik
-      const popularModels: DynamicModelItem[] = [];
-      const otherModels: DynamicModelItem[] = [];
-
-      filteredModels.forEach(model => {
-        const idLower = model.id.toLowerCase();
-        const item: DynamicModelItem = {
-          value: model.id,
-          label: model.name || model.id
-        };
-        
-        // Popüler model kontrolü
-        const isPopular = POPULAR_MODEL_PREFIXES.some(prefix => idLower.includes(prefix));
-        if (isPopular) {
-          popularModels.push(item);
-        } else {
-          otherModels.push(item);
-        }
-      });
-
-      // Popüler modelleri kendi içinde sırala (gpt-4 > claude-3 > gemini > llama)
-      popularModels.sort((a, b) => {
-        const order = ['gpt-4o', 'gpt-4', 'claude-3.5', 'claude-3', 'gemini-2', 'gemini-1.5', 'llama-3'];
-        const aIndex = order.findIndex(p => a.value.toLowerCase().includes(p));
-        const bIndex = order.findIndex(p => b.value.toLowerCase().includes(p));
-        if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
-        if (aIndex !== -1) return -1;
-        if (bIndex !== -1) return 1;
-        return a.label.localeCompare(b.label);
-      });
-
-      // Diğer modelleri alfabetik sırala
-      otherModels.sort((a, b) => a.label.localeCompare(b.label));
-
-      const sortedModels = [...popularModels, ...otherModels];
-
-      setDynamicModels(prev => ({ ...prev, openrouter: sortedModels }));
-      
-      // Storage'a kaydet
-      const currentDynamic = await storage.get<{ dynamicModels: DynamicModels }>([STORAGE_KEYS.DYNAMIC_MODELS]);
-      await storage.set({
-        [STORAGE_KEYS.DYNAMIC_MODELS]: {
-          ...currentDynamic.dynamicModels,
-          openrouter: sortedModels
-        }
-      });
-
-      console.log(`OpenRouter: ${sortedModels.length} chat model yüklendi (${popularModels.length} popüler)`);
-    } catch (error: any) {
-      console.error('OpenRouter model fetch hatası:', error);
-      setModelFetchErrors(prev => ({ 
-        ...prev, 
-        openrouter: error.message || 'Modeller yüklenemedi' 
-      }));
-    } finally {
-      setFetchingModels(prev => ({ ...prev, openrouter: false }));
-    }
-  }, []);
-
-  /**
-   * OpenAI modelleri çek
-   */
-  const fetchOpenAIModels = useCallback(async (apiKey: string) => {
-    if (!apiKey || !apiKey.trim()) {
-      setModelFetchErrors(prev => ({ ...prev, openai: t.options.apiKeyRequired }));
-      return;
-    }
-
-    setFetchingModels(prev => ({ ...prev, openai: true }));
-    setModelFetchErrors(prev => ({ ...prev, openai: '' }));
-
-    try {
-      const response = await fetch('https://api.openai.com/v1/models', {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${apiKey.trim()}`
-        }
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error?.message || `HTTP ${response.status}`);
-      }
-
-      const data: OpenAIModelResponse = await response.json();
-      
-      // Filtreleme: Sadece gpt ile başlayan ve chat modelleri
-      const filteredModels = data.data.filter(model => {
-        const idLower = model.id.toLowerCase();
-        
-        // gpt ile başlamalı
-        if (!idLower.startsWith('gpt')) {
-          return false;
-        }
-        
-        // Non-chat model kalıpları hariç
-        const isNonChat = ['audio', 'whisper', 'dall-e', 'tts', 'realtime', 'instruct'].some(
-          pattern => idLower.includes(pattern)
-        );
-        if (isNonChat) return false;
-        
-        return true;
-      });
-
-      // Sıralama: gpt-4o > gpt-4 > gpt-3.5
-      const sortedModels: DynamicModelItem[] = filteredModels
-        .map(model => ({
-          value: model.id,
-          label: model.id // OpenAI'da displayName yok, id kullanılıyor
-        }))
-        .sort((a, b) => {
-          const aId = a.value.toLowerCase();
-          const bId = b.value.toLowerCase();
-          
-          // gpt-4o en üstte
-          if (aId.includes('gpt-4o') && !bId.includes('gpt-4o')) return -1;
-          if (!aId.includes('gpt-4o') && bId.includes('gpt-4o')) return 1;
-          
-          // gpt-4 ikinci
-          if (aId.includes('gpt-4') && !bId.includes('gpt-4')) return -1;
-          if (!aId.includes('gpt-4') && bId.includes('gpt-4')) return 1;
-          
-          return a.value.localeCompare(b.value);
-        });
-
-      setDynamicModels(prev => ({ ...prev, openai: sortedModels }));
-      
-      // Storage'a kaydet
-      const currentDynamic = await storage.get<{ dynamicModels: DynamicModels }>([STORAGE_KEYS.DYNAMIC_MODELS]);
-      await storage.set({
-        [STORAGE_KEYS.DYNAMIC_MODELS]: {
-          ...currentDynamic.dynamicModels,
-          openai: sortedModels
-        }
-      });
-
-      console.log(`OpenAI: ${sortedModels.length} chat model yüklendi`);
-    } catch (error: any) {
-      console.error('OpenAI model fetch hatası:', error);
-      setModelFetchErrors(prev => ({ 
-        ...prev, 
-        openai: error.message || 'Modeller yüklenemedi' 
-      }));
-    } finally {
-      setFetchingModels(prev => ({ ...prev, openai: false }));
-    }
-  }, []);
-
-  /**
-   * Anthropic (Claude) modelleri çek
-   */
-  const fetchAnthropicModels = useCallback(async (apiKey: string) => {
-    if (!apiKey || !apiKey.trim()) {
-      setModelFetchErrors(prev => ({ ...prev, claude: t.options.apiKeyRequired }));
-      return;
-    }
-
-    setFetchingModels(prev => ({ ...prev, claude: true }));
-    setModelFetchErrors(prev => ({ ...prev, claude: '' }));
-
-    try {
-      const response = await fetch('https://api.anthropic.com/v1/models', {
-        method: 'GET',
-        headers: {
-          'x-api-key': apiKey.trim(),
-          'anthropic-version': '2023-06-01',
-          'content-type': 'application/json'
-        }
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error?.message || `HTTP ${response.status}`);
-      }
-
-      const data: AnthropicModelResponse = await response.json();
-      
-      // Filtreleme: type === 'model' olanlar (genelde hepsi chat)
-      const filteredModels = data.data.filter(model => {
-        // type kontrolü varsa
-        if (model.type && model.type !== 'model') {
-          return false;
-        }
-        return true;
-      });
-
-      // Sıralama: En yeni modeller üstte (claude-3.5 > claude-3 > claude-2)
-      const sortedModels: DynamicModelItem[] = filteredModels
-        .map(model => ({
-          value: model.id,
-          label: model.display_name || model.id
-        }))
-        .sort((a, b) => {
-          const aId = a.value.toLowerCase();
-          const bId = b.value.toLowerCase();
-          
-          // claude-3.7 en üstte
-          if (aId.includes('claude-3-7') && !bId.includes('claude-3-7')) return -1;
-          if (!aId.includes('claude-3-7') && bId.includes('claude-3-7')) return 1;
-          
-          // claude-3.5 ikinci
-          if (aId.includes('claude-3-5') && !bId.includes('claude-3-5')) return -1;
-          if (!aId.includes('claude-3-5') && bId.includes('claude-3-5')) return 1;
-          
-          // claude-3 üçüncü
-          if (aId.includes('claude-3') && !bId.includes('claude-3')) return -1;
-          if (!aId.includes('claude-3') && bId.includes('claude-3')) return 1;
-          
-          return a.value.localeCompare(b.value);
-        });
-
-      setDynamicModels(prev => ({ ...prev, claude: sortedModels }));
-      
-      // Storage'a kaydet
-      const currentDynamic = await storage.get<{ dynamicModels: DynamicModels }>([STORAGE_KEYS.DYNAMIC_MODELS]);
-      await storage.set({
-        [STORAGE_KEYS.DYNAMIC_MODELS]: {
-          ...currentDynamic.dynamicModels,
-          claude: sortedModels
-        }
-      });
-
-      console.log(`Anthropic: ${sortedModels.length} model yüklendi`);
-    } catch (error: any) {
-      console.error('Anthropic model fetch hatası:', error);
-      setModelFetchErrors(prev => ({ 
-        ...prev, 
-        claude: error.message || 'Modeller yüklenemedi' 
-      }));
-    } finally {
-      setFetchingModels(prev => ({ ...prev, claude: false }));
-    }
-  }, []);
-
-  /**
-   * Get models for provider - Only dynamic models, no fallback
-   */
-  const getModelsForProvider = useCallback((provider: ProviderType): DynamicModelItem[] => {
-    return dynamicModels[provider] || [];
-  }, [dynamicModels]);
-
-  /**
-   * Check if provider needs API key for models
-   */
-  const providerNeedsApiKey = useCallback((provider: ProviderType): boolean => {
-    // OpenRouter doesn't require API key
-    if (provider === 'openrouter') return false;
-    return true;
-  }, []);
-
-  /**
-   * Check if provider has API key
-   */
-  const providerHasApiKey = useCallback((provider: ProviderType): boolean => {
-    return !!(apiKeys[provider] && apiKeys[provider]!.trim());
-  }, [apiKeys]);
-
-  /**
-   * Handle API key blur - auto fetch models
-   */
-  const handleApiKeyBlur = useCallback(async (provider: ProviderType) => {
-    const key = apiKeys[provider];
-    if (!key || !key.trim()) return;
-    
-    // Fetch models for this provider
-    switch (provider) {
-      case 'gemini':
-        await fetchGeminiModels(key);
-        break;
-      case 'openai':
-        await fetchOpenAIModels(key);
-        break;
-      case 'claude':
-        await fetchAnthropicModels(key);
-        break;
-      case 'openrouter':
-        await fetchOpenRouterModels();
-        break;
-    }
-  }, [apiKeys, fetchGeminiModels, fetchOpenAIModels, fetchAnthropicModels, fetchOpenRouterModels]);
-
-  /**
-   * Refresh models button handler
-   */
-  const handleFetchModels = useCallback(async (provider: ProviderType) => {
-    switch (provider) {
-      case 'gemini': {
-        const key = apiKeys.gemini;
-        if (key) {
-          await fetchGeminiModels(key);
-        } else {
-          setModelFetchErrors(prev => ({ ...prev, gemini: t.options.apiKeyRequired }));
-        }
-        break;
-      }
-      case 'openai': {
-        const key = apiKeys.openai;
-        if (key) {
-          await fetchOpenAIModels(key);
-        } else {
-          setModelFetchErrors(prev => ({ ...prev, openai: t.options.apiKeyRequired }));
-        }
-        break;
-      }
-      case 'claude': {
-        const key = apiKeys.claude;
-        if (key) {
-          await fetchAnthropicModels(key);
-        } else {
-          setModelFetchErrors(prev => ({ ...prev, claude: t.options.apiKeyRequired }));
-        }
-        break;
-      }
-      case 'openrouter': {
-        await fetchOpenRouterModels();
-        break;
-      }
-    }
-  }, [apiKeys, fetchGeminiModels, fetchOpenAIModels, fetchAnthropicModels, fetchOpenRouterModels]);
-
-  const validateApiKey = async (provider: ProviderType, key: string): Promise<boolean> => {
-    if (!key || !key.trim()) {
-      return true; // Empty keys are ok, just not validated
-    }
-
-    setValidatingKeys((prev) => ({ ...prev, [provider]: true }));
-    setValidationErrors((prev) => ({ ...prev, [provider]: '' }));
-
-    try {
-      const model = preferences.selectedModels[provider];
-      
-      // Use Promise-based approach for better error handling
-      const response = await new Promise<{ valid: boolean; error?: string }>((resolve, reject) => {
-        chrome.runtime.sendMessage(
-          {
-            type: 'VALIDATE_API_KEY',
-            payload: { provider, apiKey: key.trim(), model }
-          },
-          (response) => {
-            if (chrome.runtime.lastError) {
-              reject(new Error(chrome.runtime.lastError.message));
-            } else if (response) {
-              resolve(response);
-            } else {
-              reject(new Error('No response from background script'));
-            }
-          }
-        );
-      });
-
-      if (response.valid) {
-        setValidationErrors((prev) => ({ ...prev, [provider]: '' }));
-        return true;
-      } else {
-        setValidationErrors((prev) => ({ 
-          ...prev, 
-          [provider]: response.error || 'Invalid API key' 
-        }));
-        return false;
-      }
-    } catch (error: any) {
-      console.error('Validation error:', error);
-      setValidationErrors((prev) => ({ 
-        ...prev, 
-        [provider]: error.message || 'Validation failed' 
-      }));
-      return false;
-    } finally {
-      setValidatingKeys((prev) => ({ ...prev, [provider]: false }));
-    }
-  };
-
-  const handleSaveSettings = async () => {
-    setSaveStatus('saving');
-    setValidationErrors({});
-
-    try {
-      // Validate all non-empty API keys
-      const providersToValidate = Object.entries(apiKeys).filter(([_, key]) => key && key.trim());
-      
-      if (providersToValidate.length > 0) {
-        const validationResults = await Promise.all(
-          providersToValidate.map(([provider, key]) => 
-            validateApiKey(provider as ProviderType, key)
+  /** Every change persists immediately — there is no Save button to forget. */
+  const updatePreference = useCallback(
+    <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => {
+      setPreferences((current) => {
+        const next = { ...current, [key]: value };
+        void storage
+          .get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES])
+          .then((data) =>
+            storage.set({
+              [STORAGE_KEYS.PREFERENCES]: {
+                ...DEFAULT_PREFERENCES,
+                ...(data.preferences ?? {}),
+                ...next
+              }
+            })
           )
-        );
-
-        const allValid = validationResults.every((result) => result);
-
-        if (!allValid) {
-          setSaveStatus('error');
-          setTimeout(() => setSaveStatus('idle'), 3000);
-          return;
-        }
-      }
-
-      // All validations passed, save settings
-      await storage.set({
-        [STORAGE_KEYS.API_KEYS]: apiKeys,
-        [STORAGE_KEYS.PREFERENCES]: preferences
+          .catch((error: unknown) => reportError('save preference', error));
+        return next;
       });
-      
-      setSaveStatus('saved');
-      setTimeout(() => setSaveStatus('idle'), 2000);
-    } catch (error) {
-      console.error('Failed to save settings:', error);
-      setSaveStatus('error');
-      setTimeout(() => setSaveStatus('idle'), 3000);
+    },
+    []
+  );
+
+  /**
+   * The first provider that proves itself becomes the default, and so does a
+   * later one if the current default never got working. Otherwise a user who
+   * connects a provider but never visits Preferences ends up with a default
+   * that cannot translate.
+   */
+  const handleProviderReady = useCallback(
+    (provider: ProviderType) => {
+      const current = preferencesRef.current.defaultProvider;
+      if (current === provider) return;
+      if (!setupRef.current) return;
+      const currentState = setupRef.current.states[current];
+      if (currentState && isProviderReady(currentState)) return;
+      updatePreference('defaultProvider', provider);
+    },
+    [updatePreference]
+  );
+
+  const setup = useProviderSetup(preferences.defaultTargetLang, handleProviderReady);
+  const setupRef = useRef(setup);
+  useEffect(() => {
+    setupRef.current = setup;
+  }, [setup]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void storage
+      .get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES])
+      .then((data) => {
+        if (cancelled) return;
+        setPreferences({ ...DEFAULT_PREFERENCES, ...(data.preferences ?? {}) });
+      })
+      .catch((error: unknown) => reportError('load preferences', error))
+      .finally(() => {
+        if (!cancelled) setPrefsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (wizardActive === null && prefsLoaded && setup.loaded) {
+      setWizardActive(!setup.anyConfigured);
     }
-  };
+  }, [wizardActive, prefsLoaded, setup.loaded, setup.anyConfigured]);
 
-  const handleApiKeyChange = (provider: ProviderType, value: string) => {
-    setApiKeys((prev) => ({
-      ...prev,
-      [provider]: value.trim()
-    }));
-  };
+  const hasPanelSurface = supportsSidePanel() || supportsSidebarAction();
 
-  const handlePreferenceChange = <K extends keyof UserPreferences>(
-    key: K,
-    value: UserPreferences[K]
-  ) => {
-    setPreferences((prev) => ({
-      ...prev,
-      [key]: value
-    }));
-  };
-
-  const handleModelChange = (provider: ProviderType, model: string) => {
-    setPreferences((prev) => ({
-      ...prev,
-      selectedModels: {
-        ...prev.selectedModels,
-        [provider]: model
-      }
-    }));
-  };
-
-  if (isLoading) {
+  if (!prefsLoaded || !setup.loaded || wizardActive === null) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
+        <span className="h-9 w-9 animate-spin rounded-full border-2 border-slate-200 border-t-brand-600 dark:border-slate-700 dark:border-t-brand-400" />
       </div>
     );
   }
 
+  if (wizardActive) {
+    return (
+      <SetupWizard
+        t={t}
+        formatMessage={formatMessage}
+        setup={setup}
+        targetLang={preferences.defaultTargetLang}
+        onTargetLang={(code) => updatePreference('defaultTargetLang', code)}
+        onFinish={() => setWizardActive(false)}
+        onSkip={() => setWizardActive(false)}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      {/* Header */}
-      <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="py-6">
-            <div className="flex items-center gap-4">
-              <img 
-                src={isDark ? "/icons/polyglot_web_translator_logo_dark_theme.png" : "/icons/polyglot_web_translator_logo_white_theme.png"}
-                alt="Polyglot Web Translator" 
-                className="w-12 h-12"
-              />
-              <div>
-                <h1 className="text-3xl font-bold text-gray-900 dark:text-white">{t.options.title}</h1>
-                <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-                  {t.options.subtitle}
-                </p>
-              </div>
+    <div className="flex min-h-screen flex-col bg-slate-50 dark:bg-slate-950">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85">
+        <div className="mx-auto w-full max-w-4xl px-5">
+          <div className="flex items-center gap-3.5 py-4">
+            <img
+              src={
+                isDark
+                  ? '/icons/polyglot_web_translator_logo_dark_theme.png'
+                  : '/icons/polyglot_web_translator_logo_white_theme.png'
+              }
+              alt=""
+              className="h-10 w-10 shrink-0 rounded-xl"
+            />
+            <div className="min-w-0 flex-1">
+              <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
+                Polyglot · {t.options.title}
+              </h1>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                {t.options.subtitle}
+              </p>
             </div>
+            <span className="hidden shrink-0 items-center gap-1.5 text-xs text-slate-400 sm:flex dark:text-slate-500">
+              <CheckCircleIcon className="h-4 w-4 text-emerald-500" />
+              {t.options.savedAutomatically}
+            </span>
           </div>
 
-          {/* Tabs */}
-          <div className="flex space-x-8 border-b border-gray-200 dark:border-gray-700">
-            <button
-              onClick={() => setActiveTab('providers')}
-              className={`pb-4 px-1 border-b-2 font-medium text-sm ${
-                activeTab === 'providers'
-                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
-              }`}
-            >
+          <nav className="-mb-px flex gap-6" aria-label={t.options.title}>
+            <TabLink active={tab === 'providers'} onClick={() => setTab('providers')}>
+              <KeyIcon className="h-4 w-4" />
               {t.options.tabProviders}
-            </button>
-            <button
-              onClick={() => setActiveTab('preferences')}
-              className={`pb-4 px-1 border-b-2 font-medium text-sm ${
-                activeTab === 'preferences'
-                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
-              }`}
-            >
+            </TabLink>
+            <TabLink active={tab === 'preferences'} onClick={() => setTab('preferences')}>
+              <SlidersIcon className="h-4 w-4" />
               {t.options.tabPreferences}
-            </button>
-          </div>
+            </TabLink>
+          </nav>
         </div>
-      </div>
+      </header>
 
-      {/* Content */}
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {activeTab === 'providers' && (
-          <div className="space-y-6">
-            <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-              <div className="flex">
-                <div className="flex-shrink-0">
-                  <svg
-                    className="h-5 w-5 text-blue-400"
-                    viewBox="0 0 20 20"
-                    fill="currentColor"
-                  >
-                    <path
-                      fillRule="evenodd"
-                      d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
-                      clipRule="evenodd"
-                    />
-                  </svg>
-                </div>
-                <div className="ml-3">
-                  <p className="text-sm text-blue-700 dark:text-blue-200">
-                    {t.options.apiKeyInfo}
-                  </p>
-                </div>
-              </div>
-            </div>
+      <main className="mx-auto w-full max-w-4xl flex-1 space-y-5 px-5 py-6">
+        {tab === 'providers' ? (
+          <>
+            <Callout tone="info" icon={<ShieldIcon className="h-5 w-5" />}>
+              {t.options.apiKeyInfo}
+            </Callout>
 
-            {Object.entries(PROVIDERS).map(([key, provider]) => (
-              <div
-                key={key}
-                className="bg-white dark:bg-gray-800 shadow rounded-lg p-6"
-              >
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h3 className="text-lg font-medium text-gray-900 dark:text-white">
-                      {provider.displayName}
-                    </h3>
-                  </div>
-                  {apiKeys[key as ProviderType] && (
-                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400">
-                      {t.options.configured}
-                    </span>
-                  )}
-                </div>
-
-                <div className="space-y-4">
-                  {/* API Key Input */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                      {t.options.apiKey}
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="password"
-                        value={apiKeys[key as ProviderType] || ''}
-                        onChange={(e) => {
-                          handleApiKeyChange(key as ProviderType, e.target.value);
-                          // Clear validation error when user types
-                          setValidationErrors((prev) => ({ ...prev, [key]: '' }));
-                        }}
-                        onBlur={() => handleApiKeyBlur(key as ProviderType)}
-                        placeholder={t.options.apiKeyPlaceholder.replace('{provider}', provider.displayName)}
-                        className={`block w-full px-3 py-2 border rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white sm:text-sm ${
-                          validationErrors[key] 
-                            ? 'border-red-500 dark:border-red-500' 
-                            : 'border-gray-300 dark:border-gray-600'
-                        }`}
-                      />
-                      {validatingKeys[key] && (
-                        <div className="absolute right-3 top-2.5">
-                          <div className="animate-spin h-5 w-5 border-2 border-blue-600 border-t-transparent rounded-full"></div>
-                        </div>
-                      )}
-                    </div>
-                    {validationErrors[key] && (
-                      <p className="mt-2 text-sm text-red-600 dark:text-red-400">
-                        ❌ {validationErrors[key]}
-                      </p>
-                    )}
-                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                      {t.options.apiKeyValidation}
-                    </p>
-                  </div>
-
-                  {/* Model Selection - Always shown */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                        {t.options.modelLabel}
-                      </label>
-                      {/* Refresh Models button - shown when models are loaded */}
-                      {getModelsForProvider(key as ProviderType).length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleFetchModels(key as ProviderType)}
-                          disabled={fetchingModels[key]}
-                          className="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md text-blue-700 bg-blue-100 hover:bg-blue-200 dark:text-blue-300 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                        >
-                          {fetchingModels[key] ? (
-                            <>
-                              <svg className="animate-spin -ml-0.5 mr-1.5 h-3 w-3" fill="none" viewBox="0 0 24 24">
-                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                              </svg>
-                              {t.options.refreshingModels}
-                            </>
-                          ) : (
-                            <>
-                              <svg className="mr-1 h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                              </svg>
-                              {t.options.refreshModels}
-                            </>
-                          )}
-                        </button>
-                      )}
-                    </div>
-                    
-                    {/* Model Select with states */}
-                    {(() => {
-                      const providerKey = key as ProviderType;
-                      const models = getModelsForProvider(providerKey);
-                      const isLoading = fetchingModels[key];
-                      const needsKey = providerNeedsApiKey(providerKey);
-                      const hasKey = providerHasApiKey(providerKey);
-                      const isDisabled = isLoading || (needsKey && !hasKey && models.length === 0);
-                      
-                      return (
-                        <select
-                          value={preferences.selectedModels?.[providerKey] || ''}
-                          onChange={(e) => handleModelChange(providerKey, e.target.value)}
-                          disabled={isDisabled}
-                          className={`block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white sm:text-sm ${
-                            isDisabled ? 'opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-800' : ''
-                          }`}
-                        >
-                          {/* Loading state */}
-                          {isLoading && (
-                            <option value="">{t.options.modelsLoading}</option>
-                          )}
-                          
-                          {/* No API key state (for providers that need it) */}
-                          {!isLoading && needsKey && !hasKey && models.length === 0 && (
-                            <option value="">{t.options.enterApiKeyForModels}</option>
-                          )}
-                          
-                          {/* No models available */}
-                          {!isLoading && models.length === 0 && (!needsKey || hasKey) && (
-                            <option value="">{t.options.noModelsAvailable}</option>
-                          )}
-                          
-                          {/* Models loaded - show select prompt + models */}
-                          {!isLoading && models.length > 0 && (
-                            <>
-                              {!preferences.selectedModels?.[providerKey] && (
-                                <option value="">{t.options.selectModel}</option>
-                              )}
-                              {models.map((model) => (
-                                <option key={model.value} value={model.value}>
-                                  {model.label}
-                                </option>
-                              ))}
-                            </>
-                          )}
-                        </select>
-                      );
-                    })()}
-                    
-                    {/* Model fetch error */}
-                    {modelFetchErrors[key] && (
-                      <p className="mt-2 text-sm text-red-600 dark:text-red-400">
-                        ⚠️ {modelFetchErrors[key]}
-                      </p>
-                    )}
-                    
-                    {/* Model count info */}
-                    {dynamicModels[key as ProviderType] && dynamicModels[key as ProviderType]!.length > 0 && (
-                      <p className="mt-2 text-xs text-green-600 dark:text-green-400">
-                        ✓ {t.options.modelsLoaded.replace('{count}', String(dynamicModels[key as ProviderType]!.length))}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
+            {PROVIDER_IDS.map((provider) => (
+              <ProviderCard
+                key={provider}
+                provider={provider}
+                state={setup.states[provider]}
+                isDefault={preferences.defaultProvider === provider}
+                t={t}
+                formatMessage={formatMessage}
+                onKeyChange={(value) => setup.setKey(provider, value)}
+                onModelChange={(value) => setup.setModel(provider, value)}
+                onModeChange={(mode) => setup.setMode(provider, mode)}
+                onRefresh={() => setup.refresh(provider)}
+                onRetryModel={() => setup.retryModel(provider)}
+                onMakeDefault={() => updatePreference('defaultProvider', provider)}
+              />
             ))}
-          </div>
-        )}
-
-        {activeTab === 'preferences' && (
-          <div className="space-y-6">
-            <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-              <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4">
-                {t.options.translationSettings}
-              </h3>
-
-              <div className="space-y-4">
-                {/* Default Provider */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    {t.options.defaultProvider}
-                  </label>
-                  <select
+          </>
+        ) : (
+          <>
+            <Card>
+              <CardHeader
+                title={t.options.translationSettings}
+                description={t.options.translationSettingsDesc}
+                icon={<SparkleIcon className="h-5 w-5 text-brand-500" />}
+              />
+              <div className="space-y-5 p-5">
+                <Field label={t.options.defaultProvider} hint={t.options.defaultExplainer}>
+                  <Select
                     value={preferences.defaultProvider}
-                    onChange={(e) =>
-                      handlePreferenceChange('defaultProvider', e.target.value as ProviderType)
+                    onChange={(event) =>
+                      updatePreference('defaultProvider', event.target.value as ProviderType)
                     }
-                    className="block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white sm:text-sm"
                   >
-                    {Object.entries(PROVIDERS).map(([key]) => (
-                      <option key={key} value={key}>
-                        {t.providers[key as keyof typeof t.providers]}
+                    {PROVIDER_IDS.map((provider) => (
+                      <option key={provider} value={provider}>
+                        {t.providers[provider]}
+                        {isProviderReady(setup.states[provider]) ? '' : ` — ${t.options.statusProblem}`}
                       </option>
                     ))}
-                  </select>
-                </div>
+                  </Select>
+                </Field>
 
-                {/* Default Target Language */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    {t.options.defaultTargetLang}
-                  </label>
-                  <select
+                <Field label={t.options.defaultTargetLang}>
+                  <Select
                     value={preferences.defaultTargetLang}
-                    onChange={(e) => handlePreferenceChange('defaultTargetLang', e.target.value)}
-                    className="block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white sm:text-sm"
+                    onChange={(event) => updatePreference('defaultTargetLang', event.target.value)}
                   >
-                    {COMMON_LANGUAGES.map((lang) => (
-                      <option key={lang.code} value={lang.code}>
-                        {t.languages[lang.code as keyof typeof t.languages] || lang.name}
+                    {COMMON_LANGUAGES.map((language) => (
+                      <option key={language.code} value={language.code}>
+                        {t.languages[language.code] ?? language.name}
                       </option>
                     ))}
-                  </select>
-                </div>
+                  </Select>
+                </Field>
 
-                {/* Auto Detect Language */}
-                <div className="flex items-center">
-                  <input
-                    type="checkbox"
-                    id="autoDetect"
-                    checked={preferences.autoDetectLanguage}
-                    onChange={(e) =>
-                      handlePreferenceChange('autoDetectLanguage', e.target.checked)
-                    }
-                    className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                  />
-                  <label
-                    htmlFor="autoDetect"
-                    className="ml-2 block text-sm text-gray-900 dark:text-gray-300"
-                  >
-                    {t.options.autoDetectLang}
-                  </label>
-                </div>
+                <Toggle
+                  checked={preferences.autoDetectLanguage}
+                  onChange={(value) => updatePreference('autoDetectLanguage', value)}
+                  label={t.options.autoDetectLang}
+                  description={t.options.autoDetectLangDesc}
+                />
               </div>
-            </div>
+            </Card>
 
-            <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-              <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4">
-                {t.options.interfaceSettings}
-              </h3>
-
-              <div className="space-y-4">
-                {/* Theme */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    {t.options.theme}
-                  </label>
-                  <select
+            <Card>
+              <CardHeader
+                title={t.options.interfaceSettings}
+                description={t.options.interfaceSettingsDesc}
+                icon={<SlidersIcon className="h-5 w-5 text-brand-500" />}
+              />
+              <div className="space-y-5 p-5">
+                <Field label={t.options.theme} hint={t.options.themeHint}>
+                  <SegmentedControl
                     value={preferences.theme}
-                    onChange={(e) => {
-                      const newTheme = e.target.value as UserPreferences['theme'];
-                      handlePreferenceChange('theme', newTheme);
-                      // Apply theme immediately
-                      setTheme(newTheme);
+                    onChange={(value) => {
+                      const theme = value as UserPreferences['theme'];
+                      updatePreference('theme', theme);
+                      void setTheme(theme);
                     }}
-                    className="block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white sm:text-sm"
-                  >
-                    <option value="auto">{t.options.themeAuto}</option>
-                    <option value="light">{t.options.themeLight}</option>
-                    <option value="dark">{t.options.themeDark}</option>
-                  </select>
-                  <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                    {t.options.themeHint}
-                  </p>
-                </div>
+                    options={[
+                      { value: 'auto', label: t.options.themeAuto },
+                      { value: 'light', label: t.options.themeLight },
+                      { value: 'dark', label: t.options.themeDark }
+                    ]}
+                  />
+                </Field>
 
-                {/* Language */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    {t.options.language}
-                  </label>
-                  <select
-                    value={preferences.language || 'en'}
-                    onChange={(e) => {
-                      const newLang = e.target.value as LanguageCode;
-                      handlePreferenceChange('language', newLang);
-                      // Apply language immediately
-                      setLanguage(newLang);
+                <Field label={t.options.language} hint={t.options.languageHint}>
+                  <Select
+                    value={preferences.language}
+                    onChange={(event) => {
+                      const next = event.target.value as LanguageCode;
+                      updatePreference('language', next);
+                      void setLanguage(next);
                     }}
-                    className="block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white sm:text-sm"
                   >
                     {Object.entries(languageNames).map(([code, name]) => (
-                      <option key={code} value={code}>{name}</option>
+                      <option key={code} value={code}>
+                        {name}
+                      </option>
                     ))}
-                  </select>
-                  <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                    {t.options.languageHint}
-                  </p>
-                </div>
+                  </Select>
+                </Field>
 
-                {/* Display Mode */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    {t.options.displayMode}
-                  </label>
-                  <select
+                <Field
+                  label={t.options.displayMode}
+                  hint={hasPanelSurface ? t.options.displayModeHint : t.options.displayModeUnsupported}
+                >
+                  <Select
                     value={preferences.displayMode}
-                    onChange={(e) =>
-                      handlePreferenceChange(
+                    disabled={!hasPanelSurface}
+                    onChange={(event) =>
+                      updatePreference(
                         'displayMode',
-                        e.target.value as UserPreferences['displayMode']
+                        event.target.value as UserPreferences['displayMode']
                       )
                     }
-                    className="block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:text-white sm:text-sm"
                   >
                     <option value="popup">{t.options.displayPopup}</option>
                     <option value="sidepanel">{t.options.displaySidepanel}</option>
                     <option value="both">{t.options.displayBoth}</option>
-                  </select>
-                </div>
+                  </Select>
+                </Field>
+              </div>
+            </Card>
 
-                {/* Enable Features */}
-                <div className="space-y-2">
-                  <div className="flex items-center">
-                    <input
-                      type="checkbox"
-                      id="floatingButton"
-                      checked={preferences.enableFloatingButton}
-                      onChange={(e) =>
-                        handlePreferenceChange('enableFloatingButton', e.target.checked)
-                      }
-                      className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                    />
-                    <label
-                      htmlFor="floatingButton"
-                      className="ml-2 block text-sm text-gray-900 dark:text-gray-300"
-                    >
-                      {t.options.floatingButton}
-                    </label>
-                  </div>
+            <Card>
+              <CardHeader
+                title={t.options.triggers}
+                description={t.options.triggersDesc}
+                icon={<KeyIcon className="h-5 w-5 text-brand-500" />}
+              />
+              <div className="space-y-5 p-5">
+                <Toggle
+                  checked={preferences.enableFloatingButton}
+                  onChange={(value) => updatePreference('enableFloatingButton', value)}
+                  label={t.options.floatingButton}
+                  description={t.options.floatingButtonDesc}
+                />
+                <Toggle
+                  checked={preferences.enableContextMenu}
+                  onChange={(value) => updatePreference('enableContextMenu', value)}
+                  label={t.options.contextMenu}
+                  description={t.options.contextMenuDesc}
+                />
 
-                  <div className="flex items-center">
-                    <input
-                      type="checkbox"
-                      id="contextMenu"
-                      checked={preferences.enableContextMenu}
-                      onChange={(e) =>
-                        handlePreferenceChange('enableContextMenu', e.target.checked)
-                      }
-                      className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                    />
-                    <label
-                      htmlFor="contextMenu"
-                      className="ml-2 block text-sm text-gray-900 dark:text-gray-300"
-                    >
-                      {t.options.contextMenu}
-                    </label>
+                <div className="flex items-start justify-between gap-4 rounded-lg bg-slate-50 p-3.5 dark:bg-slate-800/50">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                      {t.options.keyboardShortcut}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {t.options.keyboardShortcutDesc.replace('{url}', SHORTCUTS_URL)}
+                    </p>
                   </div>
+                  <Button
+                    size="sm"
+                    className="shrink-0"
+                    onClick={() => void chrome.tabs.create({ url: SHORTCUTS_URL })}
+                  >
+                    <ExternalLinkIcon className="h-3.5 w-3.5" />
+                    {t.options.changeShortcut}
+                  </Button>
                 </div>
               </div>
-            </div>
-          </div>
+            </Card>
+          </>
         )}
+      </main>
 
-        {/* Save Button */}
-        <div className="flex flex-col items-end pt-4 space-y-2">
-          {saveStatus === 'error' && (
-            <p className="text-sm text-red-600 dark:text-red-400">
-              ❌ {t.options.validationError}
-            </p>
-          )}
-          <button
-            onClick={handleSaveSettings}
-            disabled={saveStatus === 'saving' || Object.values(validatingKeys).some(v => v)}
-            className={`inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-sm text-white focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed ${
-              saveStatus === 'error' 
-                ? 'bg-red-600 hover:bg-red-700' 
-                : saveStatus === 'saved'
-                ? 'bg-green-600 hover:bg-green-700'
-                : 'bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700'
-            }`}
-          >
-            {saveStatus === 'saving' && (
-              <svg
-                className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
-                fill="none"
-                viewBox="0 0 24 24"
-              >
-                <circle
-                  className="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  strokeWidth="4"
-                />
-                <path
-                  className="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                />
-              </svg>
-            )}
-            {saveStatus === 'saved' 
-              ? `✓ ${t.common.saved}` 
-              : saveStatus === 'saving' 
-              ? t.common.saving
-              : saveStatus === 'error'
-              ? t.common.fixErrors
-              : t.common.save}
-          </button>
-        </div>
-      </div>
+      <footer className="border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto flex w-full max-w-4xl flex-col items-center justify-between gap-3 px-5 py-4 sm:flex-row">
+          <span className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <ShieldIcon className="h-4 w-4 text-emerald-500" />
+            {t.footer.localSecure}
+          </span>
 
-      {/* Footer */}
-      <footer className="border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 mt-8">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-            {/* Left side - Security badge */}
-            <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
-              <svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
-              </svg>
-              <span>{t.footer.localSecure}</span>
-            </div>
-
-            {/* Right side - Links */}
-            <div className="flex items-center gap-4 text-sm">
-              <a
-                href="https://github.com/FurkanSahinnn/polyglot-web-translator-extension"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 transition-colors"
-              >
-                <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                  <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.17 6.839 9.49.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.831.092-.646.35-1.086.636-1.336-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.167 22 16.418 22 12c0-5.523-4.477-10-10-10z" />
-                </svg>
-                {t.footer.github}
-              </a>
-              <span className="text-gray-300 dark:text-gray-600">|</span>
-              <a
-                href="https://buymeacoffee.com/furkansahinnn"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 text-yellow-600 dark:text-yellow-400 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors"
-                title="Buy Me a Coffee"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M20.216 6.415l-.132-.666c-.119-.598-.388-1.163-1.001-1.379-.197-.069-.42-.098-.57-.241-.152-.143-.196-.366-.231-.572-.065-.378-.125-.756-.192-1.133-.057-.325-.102-.69-.25-.987-.195-.4-.597-.634-.996-.788a5.723 5.723 0 00-.626-.194c-1-.263-2.05-.36-3.077-.416a25.834 25.834 0 00-3.7.062c-.915.083-1.88.184-2.75.5-.318.116-.646.256-.888.501-.297.302-.393.77-.177 1.146.154.267.415.456.692.58.36.162.737.284 1.123.366 1.075.238 2.189.331 3.287.37 1.218.05 2.437.01 3.65-.118.299-.033.598-.073.896-.119.352-.054.578-.513.474-.834-.124-.383-.457-.531-.834-.473-.466.074-.96.108-1.382.146-1.177.08-2.358.082-3.536.006a22.228 22.228 0 01-1.157-.107c-.086-.01-.18-.025-.258-.036-.243-.036-.484-.08-.724-.13-.111-.027-.111-.185 0-.212h.005c.277-.06.557-.108.838-.147h.002c.131-.009.263-.032.394-.048a25.076 25.076 0 013.426-.12c.674.019 1.347.067 2.017.144l.228.031c.267.04.533.088.798.145.392.085.895.113 1.07.542.055.137.08.288.111.431l.319 1.484a.237.237 0 01-.199.284h-.003c-.037.006-.075.01-.112.015a36.704 36.704 0 01-4.743.295 37.059 37.059 0 01-4.699-.304c-.14-.017-.293-.042-.417-.06-.326-.048-.649-.108-.973-.161-.393-.065-.768-.032-1.123.161-.29.16-.527.404-.675.701-.154.316-.199.66-.267 1-.069.34-.176.707-.135 1.056.087.753.613 1.365 1.37 1.502a39.69 39.69 0 0011.343.376.483.483 0 01.535.53l-.071.697-1.018 9.907c-.041.41-.047.832-.125 1.237-.122.637-.553 1.028-1.182 1.171-.577.131-1.165.2-1.756.205-.656.004-1.31-.025-1.966-.022-.699.004-1.556-.06-2.095-.58-.475-.458-.54-1.174-.605-1.793l-.731-7.013-.322-3.094c-.037-.351-.286-.695-.678-.678-.336.015-.718.3-.678.679l.228 2.185.949 9.112c.147 1.344 1.174 2.068 2.446 2.272.742.12 1.503.144 2.257.156.966.016 1.942.053 2.892-.122 1.408-.258 2.465-1.198 2.616-2.657.34-3.332.683-6.663 1.024-9.995l.215-2.087a.484.484 0 01.39-.426c.402-.078.787-.212 1.074-.518.455-.488.546-1.124.385-1.766zm-1.478.772c-.145.137-.363.201-.578.233-2.416.359-4.866.54-7.308.46-1.748-.06-3.477-.254-5.207-.498-.17-.024-.353-.055-.47-.18-.22-.236-.111-.71-.054-.995.052-.26.152-.609.463-.646.484-.057 1.046.148 1.526.22.577.088 1.156.159 1.737.212 2.48.226 5.002.19 7.472-.14.45-.06.899-.13 1.345-.21.399-.072.84-.206 1.08.206.166.281.188.657.162.974a.544.544 0 01-.169.364z"/>
-                </svg>
-                <span className="text-xs">Coffee</span>
-              </a>
-              <span className="text-gray-300 dark:text-gray-600">|</span>
-              <button
-                onClick={() => setShowPrivacyModal(true)}
-                className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 transition-colors"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                </svg>
-                {t.footer.privacyTerms}
-              </button>
-            </div>
+          <div className="flex items-center gap-1">
+            <FooterLink href="https://github.com/FurkanSahinnn/polyglot-web-translator-extension">
+              <GitHubIcon className="h-4 w-4" />
+              {t.footer.github}
+            </FooterLink>
+            <FooterLink href="https://buymeacoffee.com/furkansahinnn">
+              <CoffeeIcon className="h-4 w-4 text-amber-500" />
+              {t.footer.coffee}
+            </FooterLink>
+            <button
+              type="button"
+              onClick={() => setShowPrivacy(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            >
+              <ShieldIcon className="h-4 w-4" />
+              {t.footer.privacyTerms}
+            </button>
           </div>
         </div>
       </footer>
 
-      {/* Privacy Modal */}
-      {showPrivacyModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto">
-          <div className="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:p-0">
-            {/* Backdrop */}
-            <div 
-              className="fixed inset-0 bg-gray-500 dark:bg-gray-900 bg-opacity-75 dark:bg-opacity-75 transition-opacity"
-              onClick={() => setShowPrivacyModal(false)}
-            />
+      <PrivacyModal open={showPrivacy} onClose={() => setShowPrivacy(false)} t={t} />
+    </div>
+  );
+}
 
-            {/* Modal */}
-            <div className="relative bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:max-w-2xl sm:w-full max-h-[80vh] flex flex-col">
-              {/* Header */}
-              <div className="bg-gradient-to-r from-blue-600 to-purple-600 px-6 py-4 flex items-center justify-between">
-                <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                  </svg>
-                  {t.footer.privacyTitle}
-                </h3>
-                <button
-                  onClick={() => setShowPrivacyModal(false)}
-                  className="text-white/70 hover:text-white transition-colors"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
+/* ========================================================================== */
+/* Provider card                                                              */
+/* ========================================================================== */
 
-              {/* Content */}
-              <div className="px-6 py-4 overflow-y-auto flex-1">
-                <p className="text-gray-600 dark:text-gray-400 mb-6">
-                  {t.footer.privacyIntro}
-                </p>
+/**
+ * The provider's own mark on its own colour.
+ *
+ * Monochrome-on-brand rather than the full-colour logos: OpenAI's mark is
+ * black and would vanish against a dark card, and four differently-treated
+ * logos in one list read as clip art rather than a set.
+ */
+function ProviderAvatar({ provider, className }: { provider: ProviderType; className?: string }) {
+  return (
+    <span
+      className={cn(
+        'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white',
+        className
+      )}
+      style={{ backgroundColor: PROVIDERS[provider].accent }}
+      aria-hidden="true"
+    >
+      <ProviderLogo provider={provider} className="h-[18px] w-[18px]" />
+    </span>
+  );
+}
 
-                {/* Privacy Policy Section */}
-                <div className="mb-6">
-                  <h4 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-                    <span className="text-green-500">🔒</span> Privacy Policy
-                  </h4>
-                  
-                  <div className="space-y-4">
-                    <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-4">
-                      <h5 className="font-medium text-green-800 dark:text-green-300 mb-1">{t.footer.zeroDataTitle}</h5>
-                      <p className="text-sm text-green-700 dark:text-green-400">{t.footer.zeroDataDesc}</p>
-                    </div>
+function statusBadge(state: ProviderState, t: TranslationKeys) {
+  if (state.keyStatus === 'empty') {
+    return <Badge tone="neutral">{t.options.statusNeedsKey}</Badge>;
+  }
+  if (state.keyStatus === 'checking' || state.modelStatus === 'checking' || state.modelsLoading) {
+    return (
+      <Badge tone="neutral">
+        <SpinnerIcon className="h-3 w-3" />
+        {t.options.statusChecking}
+      </Badge>
+    );
+  }
+  if (isProviderReady(state)) {
+    return (
+      <Badge tone="success">
+        <CheckCircleIcon className="h-3 w-3" />
+        {t.options.statusConnected}
+      </Badge>
+    );
+  }
+  return (
+    <Badge tone="danger">
+      <AlertIcon className="h-3 w-3" />
+      {t.options.statusProblem}
+    </Badge>
+  );
+}
 
-                    <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-                      <h5 className="font-medium text-blue-800 dark:text-blue-300 mb-1">{t.footer.localStorageTitle}</h5>
-                      <p className="text-sm text-blue-700 dark:text-blue-400">{t.footer.localStorageDesc}</p>
-                    </div>
+function ProviderCard({
+  provider,
+  state,
+  isDefault,
+  t,
+  formatMessage,
+  onKeyChange,
+  onModelChange,
+  onModeChange,
+  onRefresh,
+  onRetryModel,
+  onMakeDefault
+}: {
+  provider: ProviderType;
+  state: ProviderState;
+  isDefault: boolean;
+  t: TranslationKeys;
+  formatMessage: FormatMessage;
+  onKeyChange: (value: string) => void;
+  onModelChange: (value: string) => void;
+  onModeChange: (mode: ModelSelectionMode) => void;
+  onRefresh: () => void;
+  onRetryModel: () => void;
+  onMakeDefault: () => void;
+}) {
+  const config = PROVIDERS[provider];
+  const [revealed, setRevealed] = useState(false);
 
-                    <div className="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg p-4">
-                      <h5 className="font-medium text-purple-800 dark:text-purple-300 mb-1">{t.footer.directCommTitle}</h5>
-                      <p className="text-sm text-purple-700 dark:text-purple-400">{t.footer.directCommDesc}</p>
-                    </div>
-                  </div>
-                </div>
+  const ready = isProviderReady(state);
 
-                {/* Disclaimer Section */}
-                <div>
-                  <h4 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-                    <span className="text-yellow-500">⚠️</span> {t.footer.disclaimerTitle}
-                  </h4>
-                  
-                  <div className="space-y-4">
-                    <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4">
-                      <h5 className="font-medium text-yellow-800 dark:text-yellow-300 mb-1">{t.footer.byokTitle}</h5>
-                      <p className="text-sm text-yellow-700 dark:text-yellow-400">{t.footer.byokDesc}</p>
-                    </div>
-
-                    <div className="bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-lg p-4">
-                      <h5 className="font-medium text-orange-800 dark:text-orange-300 mb-1">{t.footer.noLiabilityTitle}</h5>
-                      <p className="text-sm text-orange-700 dark:text-orange-400">{t.footer.noLiabilityDesc}</p>
-                    </div>
-
-                    <div className="bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-                      <h5 className="font-medium text-gray-800 dark:text-gray-300 mb-1">{t.footer.licenseTitle}</h5>
-                      <p className="text-sm text-gray-600 dark:text-gray-400">{t.footer.licenseDesc}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Footer */}
-              <div className="bg-gray-50 dark:bg-gray-900/50 px-6 py-3 flex justify-end border-t border-gray-200 dark:border-gray-700">
-                <button
-                  onClick={() => setShowPrivacyModal(false)}
-                  className="px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-md hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors"
-                >
-                  {t.footer.closeModal}
-                </button>
-              </div>
-            </div>
+  return (
+    <Card>
+      <CardHeader
+        title={config.displayName}
+        icon={<ProviderAvatar provider={provider} className="mt-0.5" />}
+        action={
+          <div className="flex items-center gap-2">
+            {isDefault ? (
+              <Badge tone="brand">{t.options.defaultBadge}</Badge>
+            ) : (
+              ready && (
+                <Button size="sm" variant="ghost" onClick={onMakeDefault}>
+                  {t.options.useAsDefault}
+                </Button>
+              )
+            )}
+            {statusBadge(state, t)}
           </div>
+        }
+      />
+
+      <div className="space-y-5 p-5">
+        <Field
+          label={t.options.apiKey}
+          error={state.keyStatus === 'invalid' ? state.keyError : undefined}
+          hint={
+            state.keyStatus === 'checking'
+              ? t.options.keyChecking
+              : state.keyStatus === 'valid'
+                ? t.options.keyWorks
+                : t.options.apiKeyValidation
+          }
+          action={
+            <a
+              href={config.consoleUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+            >
+              {t.options.getApiKey}
+              <ExternalLinkIcon className="h-3 w-3" />
+            </a>
+          }
+        >
+          <div className="relative">
+            <TextInput
+              type={revealed ? 'text' : 'password'}
+              value={state.key}
+              invalid={state.keyStatus === 'invalid'}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={`${t.options.apiKeyPlaceholder.replace('{provider}', config.displayName)} (${config.keyHint})`}
+              onChange={(event) => onKeyChange(event.target.value)}
+              className="pr-20 font-mono text-xs"
+            />
+            <span className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+              {state.keyStatus === 'checking' && (
+                <SpinnerIcon className="h-4 w-4 text-slate-400" />
+              )}
+              {state.keyStatus === 'valid' && (
+                <CheckCircleIcon className="h-4 w-4 text-emerald-500" />
+              )}
+              {state.keyStatus === 'invalid' && <AlertIcon className="h-4 w-4 text-red-500" />}
+              {state.key && (
+                <IconButton
+                  label={revealed ? t.options.hideKey : t.options.showKey}
+                  onClick={() => setRevealed((value) => !value)}
+                  className="h-7 w-7"
+                >
+                  {revealed ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
+                </IconButton>
+              )}
+            </span>
+          </div>
+        </Field>
+
+        {state.keyStatus === 'valid' && (
+          <Field
+            label={t.options.modelLabel}
+            error={state.modelsError}
+            hint={
+              state.model && state.model === state.recommended && state.modelStatus === 'valid'
+                ? t.options.recommendedPicked
+                : undefined
+            }
+            action={
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={onRefresh}
+                loading={state.modelsLoading}
+                disabled={state.modelsLoading}
+              >
+                {!state.modelsLoading && <RefreshIcon className="h-3.5 w-3.5" />}
+                {state.modelsLoading ? t.options.refreshingModels : t.options.refreshModels}
+              </Button>
+            }
+          >
+            <ModelPicker
+              state={state}
+              t={t}
+              formatMessage={formatMessage}
+              onModelChange={onModelChange}
+              onModeChange={onModeChange}
+              onRetry={onRetryModel}
+            />
+          </Field>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Model dropdown plus the live verdict on whatever is selected.
+ *
+ * Shared with the first-run wizard: the auto-pick can fail there just as easily
+ * as here, and a wizard with no way to choose another model is a dead end.
+ */
+function ModelPicker({
+  state,
+  t,
+  formatMessage,
+  onModelChange,
+  onModeChange,
+  onRetry
+}: {
+  state: ProviderState;
+  t: TranslationKeys;
+  formatMessage: FormatMessage;
+  onModelChange: (value: string) => void;
+  onModeChange: (mode: ModelSelectionMode) => void;
+  onRetry: () => void;
+}) {
+  const [filter, setFilter] = useState('');
+
+  const visibleModels = useMemo(() => {
+    const query = filter.trim().toLowerCase();
+    if (!query) return state.models;
+    return state.models.filter(
+      (model) =>
+        model.label.toLowerCase().includes(query) || model.value.toLowerCase().includes(query)
+    );
+  }, [state.models, filter]);
+
+  // A filtered-out selection must stay in the list, otherwise the <select>
+  // silently jumps to another model.
+  const optionList = useMemo(() => {
+    if (!state.model || visibleModels.some((model) => model.value === state.model)) {
+      return visibleModels;
+    }
+    const selected = state.models.find((model) => model.value === state.model);
+    return selected ? [selected, ...visibleModels] : visibleModels;
+  }, [visibleModels, state.models, state.model]);
+
+  return (
+    <div className="space-y-2">
+      <SegmentedControl
+        value={state.mode}
+        onChange={(value) => onModeChange(value as ModelSelectionMode)}
+        size="sm"
+        options={[
+          { value: 'auto', label: t.options.modeAuto },
+          { value: 'manual', label: t.options.modeManual }
+        ]}
+      />
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        {state.mode === 'auto' ? t.options.modeAutoHint : t.options.modeManualHint}
+      </p>
+
+      {state.switchedFrom && (
+        <p className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+          <AlertIcon className="mt-px h-3.5 w-3.5 shrink-0" />
+          <span className="break-anywhere">
+            {formatMessage(t.options.modelSwitched, { from: state.switchedFrom })}
+          </span>
+        </p>
+      )}
+
+      {state.models.length > MODEL_FILTER_THRESHOLD && (
+        <div className="relative">
+          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <TextInput
+            type="search"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder={t.options.modelSearchPlaceholder}
+            className="h-9 py-0 pl-9 text-xs"
+          />
         </div>
       )}
+
+      <Select
+        value={state.model}
+        disabled={state.modelsLoading || state.models.length === 0}
+        invalid={state.modelStatus === 'invalid'}
+        onChange={(event) => onModelChange(event.target.value)}
+      >
+        {state.models.length === 0 ? (
+          <option value="">{t.options.noModelsAvailable}</option>
+        ) : (
+          <>
+            {!state.model && <option value="">{t.options.selectModel}</option>}
+            {optionList.map((model) => (
+              <option key={model.value} value={model.value}>
+                {model.label}
+                {model.value === state.recommended ? ` — ${t.options.recommendedTag}` : ''}
+              </option>
+            ))}
+          </>
+        )}
+      </Select>
+
+      <ModelStatus state={state} t={t} formatMessage={formatMessage} onRetry={onRetry} />
     </div>
+  );
+}
+
+/** Live verdict on the selected model: spinner, green tick, or the reason why not. */
+function ModelStatus({
+  state,
+  t,
+  formatMessage,
+  onRetry
+}: {
+  state: ProviderState;
+  t: TranslationKeys;
+  formatMessage: FormatMessage;
+  onRetry: () => void;
+}) {
+  if (state.modelStatus === 'checking') {
+    return (
+      <p className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <SpinnerIcon className="h-3.5 w-3.5" />
+        {state.trying
+          ? formatMessage(t.options.modelTrying, { model: state.trying })
+          : t.options.modelChecking}
+      </p>
+    );
+  }
+
+  if (state.modelStatus === 'valid') {
+    return (
+      <div className="flex items-start gap-2 rounded-lg bg-emerald-50 px-3 py-2 dark:bg-emerald-500/10">
+        <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+        <div className="min-w-0 text-xs">
+          <p className="font-medium text-emerald-800 dark:text-emerald-300">
+            {t.options.modelWorks}
+          </p>
+          {state.sample && (
+            <p className="break-anywhere mt-0.5 text-emerald-700/80 dark:text-emerald-400/80">
+              {t.options.sampleLabel}: “{state.sample}”
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (state.modelStatus === 'invalid') {
+    return (
+      <div className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 dark:bg-red-500/10">
+        <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+        <div className="min-w-0 flex-1 text-xs">
+          <p className="font-medium text-red-800 dark:text-red-300">{t.options.modelFailed}</p>
+          {state.modelError && (
+            <p className="break-anywhere mt-0.5 text-red-700/80 dark:text-red-400/80">
+              {state.modelError}
+            </p>
+          )}
+          {state.autoTried ? (
+            <p className="mt-0.5 text-red-700/80 dark:text-red-400/80">
+              {formatMessage(t.options.autoTried, { count: state.autoTried })}
+            </p>
+          ) : null}
+          <p className="mt-1 text-red-700/80 dark:text-red-400/80">{t.options.chooseAnotherModel}</p>
+        </div>
+        <Button size="sm" variant="ghost" className="shrink-0" onClick={onRetry}>
+          {t.options.retryCheck}
+        </Button>
+      </div>
+    );
+  }
+
+  return null;
+}
+
+/* ========================================================================== */
+/* First-run wizard                                                           */
+/* ========================================================================== */
+
+function SetupWizard({
+  t,
+  formatMessage,
+  setup,
+  targetLang,
+  onTargetLang,
+  onFinish,
+  onSkip
+}: {
+  t: TranslationKeys;
+  formatMessage: FormatMessage;
+  setup: ReturnType<typeof useProviderSetup>;
+  targetLang: string;
+  onTargetLang: (code: string) => void;
+  onFinish: () => void;
+  onSkip: () => void;
+}) {
+  const [chosen, setChosen] = useState<ProviderType | null>(null);
+  /**
+   * The language has a stored value from the very first render, so wanting it
+   * confirmed has to be tracked separately from wanting it changed.
+   *
+   * It is asked before the key on purpose: the model check translates a real
+   * sentence, and running that after the answer is known means the proof shown
+   * at the end is in the language the user actually reads.
+   */
+  const [langPicked, setLangPicked] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+
+  const state = chosen ? setup.states[chosen] : null;
+  const done = Boolean(state && isProviderReady(state));
+  const step = done ? 4 : !chosen ? 1 : !langPicked ? 2 : 3;
+
+  const restart = () => {
+    setChosen(null);
+    setLangPicked(false);
+  };
+
+  const targetLanguage = COMMON_LANGUAGES.find((language) => language.code === targetLang);
+  const targetLanguageLabel = targetLanguage
+    ? (t.languages[targetLanguage.code] ?? targetLanguage.name)
+    : targetLang;
+
+  const steps = [t.setup.stepProvider, t.setup.stepLanguage, t.setup.stepKey, t.setup.stepReady];
+
+  return (
+    <div className="flex min-h-screen flex-col items-center bg-slate-50 px-5 py-10 dark:bg-slate-950">
+      <div className="w-full max-w-xl">
+        <div className="mb-7 text-center">
+          <div className="brand-gradient mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl text-white">
+            <SparkleIcon className="h-7 w-7" />
+          </div>
+          <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-50">
+            {t.setup.title}
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">{t.setup.subtitle}</p>
+        </div>
+
+        <ol className="mb-6 flex flex-wrap items-center justify-center gap-y-2 text-xs">
+          {steps.map((label, index) => (
+            <li key={label} className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold',
+                  step > index + 1
+                    ? 'bg-emerald-500 text-white'
+                    : step === index + 1
+                      ? 'bg-brand-600 text-white'
+                      : 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                )}
+              >
+                {step > index + 1 ? '✓' : index + 1}
+              </span>
+              <span
+                className={cn(
+                  step === index + 1
+                    ? 'font-medium text-slate-800 dark:text-slate-200'
+                    : 'text-slate-400 dark:text-slate-500'
+                )}
+              >
+                {label}
+              </span>
+              {index < steps.length - 1 && (
+                <span className="mx-1.5 h-px w-4 bg-slate-200 dark:bg-slate-700" />
+              )}
+            </li>
+          ))}
+        </ol>
+
+        <Card>
+          {step === 1 && (
+            <div className="p-5">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.setup.providerQuestion}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {t.setup.providerHint}
+              </p>
+
+              <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+                {PROVIDER_IDS.map((provider) => {
+                  const config = PROVIDERS[provider];
+                  return (
+                    <button
+                      key={provider}
+                      type="button"
+                      onClick={() => setChosen(provider)}
+                      className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-left transition hover:border-brand-400 hover:shadow-card-hover dark:border-slate-700 dark:bg-slate-800/50 dark:hover:border-brand-500"
+                    >
+                      <ProviderAvatar provider={provider} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {config.displayName}
+                        </span>
+                        {config.freeTier && (
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                            {t.setup.providerFree}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="p-5">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.setup.languageQuestion}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {t.setup.languageHint}
+              </p>
+
+              <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                {COMMON_LANGUAGES.map((language) => {
+                  const active = language.code === targetLang;
+                  return (
+                    <button
+                      key={language.code}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        onTargetLang(language.code);
+                        setLangPicked(true);
+                      }}
+                      className={cn(
+                        'flex items-center gap-2 rounded-lg border p-2.5 text-left transition',
+                        active
+                          ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/10'
+                          : 'border-slate-200 bg-white hover:border-brand-400 dark:border-slate-700 dark:bg-slate-800/50 dark:hover:border-brand-500'
+                      )}
+                    >
+                      <span aria-hidden="true" className="text-base leading-none">
+                        {language.flag}
+                      </span>
+                      <span
+                        className={cn(
+                          'min-w-0 truncate text-xs font-medium',
+                          active
+                            ? 'text-brand-700 dark:text-brand-300'
+                            : 'text-slate-800 dark:text-slate-200'
+                        )}
+                      >
+                        {t.languages[language.code] ?? language.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-5 flex justify-end">
+                <Button size="sm" variant="ghost" onClick={restart}>
+                  {t.setup.changeProvider}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 3 && chosen && state && (
+            <div className="p-5">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {formatMessage(t.setup.keyQuestion, { provider: PROVIDERS[chosen].displayName })}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {t.setup.keyHint}
+              </p>
+
+              <div className="relative mt-4">
+                <TextInput
+                  autoFocus
+                  type={revealed ? 'text' : 'password'}
+                  value={state.key}
+                  invalid={state.keyStatus === 'invalid'}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={PROVIDERS[chosen].keyHint}
+                  onChange={(event) => setup.setKey(chosen, event.target.value)}
+                  className="pr-16 font-mono text-xs"
+                />
+                <span className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                  {state.keyStatus === 'checking' && <SpinnerIcon className="h-4 w-4 text-slate-400" />}
+                  {state.keyStatus === 'valid' && (
+                    <CheckCircleIcon className="h-4 w-4 text-emerald-500" />
+                  )}
+                  {state.keyStatus === 'invalid' && <AlertIcon className="h-4 w-4 text-red-500" />}
+                  {state.key && (
+                    <IconButton
+                      label={revealed ? t.options.hideKey : t.options.showKey}
+                      onClick={() => setRevealed((value) => !value)}
+                      className="h-7 w-7"
+                    >
+                      {revealed ? (
+                        <EyeOffIcon className="h-4 w-4" />
+                      ) : (
+                        <EyeIcon className="h-4 w-4" />
+                      )}
+                    </IconButton>
+                  )}
+                </span>
+              </div>
+
+              <div className="mt-3 space-y-2 text-xs">
+                {state.keyStatus === 'checking' && (
+                  <p className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                    <SpinnerIcon className="h-3.5 w-3.5" />
+                    {t.setup.keyChecking}
+                  </p>
+                )}
+                {state.keyStatus === 'invalid' && (
+                  <Callout tone="danger" icon={<AlertIcon className="h-4 w-4" />} title={t.setup.keyBad}>
+                    {state.keyError}
+                  </Callout>
+                )}
+                {state.keyStatus === 'valid' && state.modelsLoading && (
+                  <p className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                    <SpinnerIcon className="h-3.5 w-3.5" />
+                    {t.setup.modelPicking}
+                  </p>
+                )}
+                {state.keyStatus === 'valid' && state.modelsError && (
+                  <Callout tone="danger" icon={<AlertIcon className="h-4 w-4" />}>
+                    {state.modelsError}
+                  </Callout>
+                )}
+              </div>
+
+              {/* The auto-pick can be refused — retired model, no quota on this
+                  plan — so the list has to be reachable without leaving setup. */}
+              {state.keyStatus === 'valid' && !state.modelsLoading && state.models.length > 0 && (
+                <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">
+                  <p className="mb-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {t.options.modelLabel}
+                  </p>
+                  <ModelPicker
+                    state={state}
+                    t={t}
+                    formatMessage={formatMessage}
+                    onModelChange={(value) => setup.setModel(chosen, value)}
+                    onModeChange={(mode) => setup.setMode(chosen, mode)}
+                    onRetry={() => setup.retryModel(chosen)}
+                  />
+                </div>
+              )}
+
+              <div className="mt-5 flex items-center justify-between">
+                <a
+                  href={PROVIDERS[chosen].consoleUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+                >
+                  {t.setup.keyGet}
+                  <ExternalLinkIcon className="h-3 w-3" />
+                </a>
+                <Button size="sm" variant="ghost" onClick={restart}>
+                  {t.setup.startOver}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 4 && chosen && state && (
+            <div className="p-5 text-center">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-500 dark:bg-emerald-500/10">
+                <CheckCircleIcon className="h-7 w-7" />
+              </div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.setup.readyTitle}
+              </h2>
+              <p className="mx-auto mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {formatMessage(t.setup.readyDesc, {
+                  provider: PROVIDERS[chosen].displayName,
+                  model: state.model,
+                  language: targetLanguageLabel
+                })}
+              </p>
+
+              {state.sample && (
+                <div className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-left dark:bg-slate-800/60">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    {t.setup.readySample}
+                  </p>
+                  <p className="break-anywhere mt-1 text-sm text-slate-700 dark:text-slate-200">
+                    “{state.sample}”
+                  </p>
+                </div>
+              )}
+
+              <Button variant="primary" size="lg" fullWidth className="mt-5" onClick={onFinish}>
+                {t.setup.finish}
+              </Button>
+            </div>
+          )}
+        </Card>
+
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            onClick={onSkip}
+            className="text-xs text-slate-400 hover:text-slate-600 hover:underline dark:hover:text-slate-300"
+          >
+            {t.setup.skip}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ========================================================================== */
+/* Small pieces                                                               */
+/* ========================================================================== */
+
+function TabLink({
+  active,
+  onClick,
+  children
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'inline-flex items-center gap-2 border-b-2 pb-3 pt-1 text-sm font-medium transition-colors',
+        active
+          ? 'border-brand-600 text-brand-700 dark:border-brand-400 dark:text-brand-300'
+          : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function SegmentedControl({
+  value,
+  onChange,
+  options,
+  size = 'md'
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<{ value: string; label: string }>;
+  /** `sm` shrinks to its content, for use inside a field rather than as one. */
+  size?: 'sm' | 'md';
+}) {
+  const small = size === 'sm';
+
+  return (
+    <div
+      role="radiogroup"
+      className={cn(
+        'inline-flex rounded-lg border border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-800',
+        small ? 'p-0.5' : 'w-full p-1'
+      )}
+    >
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            'rounded-md font-medium transition',
+            small ? 'px-2.5 py-1 text-xs' : 'flex-1 px-3 py-1.5 text-sm',
+            value === option.value
+              ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-slate-50'
+              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function FooterLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+    >
+      {children}
+    </a>
+  );
+}
+
+function PrivacyModal({
+  open,
+  onClose,
+  t
+}: {
+  open: boolean;
+  onClose: () => void;
+  t: TranslationKeys;
+}) {
+  const sections: Array<{ tone: string; title: string; body: string }> = [
+    { tone: 'success', title: t.footer.zeroDataTitle, body: t.footer.zeroDataDesc },
+    { tone: 'info', title: t.footer.localStorageTitle, body: t.footer.localStorageDesc },
+    { tone: 'brand', title: t.footer.directCommTitle, body: t.footer.directCommDesc },
+    { tone: 'warning', title: t.footer.byokTitle, body: t.footer.byokDesc },
+    { tone: 'danger', title: t.footer.noLiabilityTitle, body: t.footer.noLiabilityDesc },
+    { tone: 'neutral', title: t.footer.licenseTitle, body: t.footer.licenseDesc }
+  ];
+
+  const toneClasses: Record<string, string> = {
+    success: 'border-emerald-200 bg-emerald-50 dark:border-emerald-500/25 dark:bg-emerald-500/10',
+    info: 'border-sky-200 bg-sky-50 dark:border-sky-500/25 dark:bg-sky-500/10',
+    brand: 'border-brand-200 bg-brand-50 dark:border-brand-500/25 dark:bg-brand-500/10',
+    warning: 'border-amber-200 bg-amber-50 dark:border-amber-500/25 dark:bg-amber-500/10',
+    danger: 'border-red-200 bg-red-50 dark:border-red-500/25 dark:bg-red-500/10',
+    neutral: 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/50'
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t.footer.privacyTitle}
+      icon={<ShieldIcon className="h-4 w-4" />}
+      size="lg"
+      footer={<Button onClick={onClose}>{t.footer.closeModal}</Button>}
+    >
+      <p className="mb-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        {t.footer.privacyIntro}
+      </p>
+
+      <div className="space-y-3">
+        {sections.map((section) => (
+          <div key={section.title} className={cn('rounded-xl border p-4', toneClasses[section.tone])}>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {section.title}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              {section.body}
+            </p>
+          </div>
+        ))}
+      </div>
+    </Modal>
   );
 }

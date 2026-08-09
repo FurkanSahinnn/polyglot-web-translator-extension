@@ -4,130 +4,289 @@
 export const en = {
   // Common
   common: {
-    save: 'Save Settings',
-    saving: 'Validating & Saving...',
-    saved: 'Saved!',
+    save: 'Save settings',
+    saving: 'Checking & saving…',
+    saved: 'Saved',
     cancel: 'Cancel',
     close: 'Close',
     copy: 'Copy',
-    copied: 'Copied!',
+    copied: 'Copied',
     delete: 'Delete',
-    loading: 'Loading...',
+    loading: 'Loading…',
     error: 'Error',
     success: 'Success',
     settings: 'Settings',
-    fixErrors: 'Fix Errors',
+    fixErrors: 'Fix errors',
+    retry: 'Try again',
+    clear: 'Clear',
+    back: 'Back',
   },
 
-  // Popup
+  // Browser context menu
+  contextMenu: {
+    translateSelection: 'Translate with Polyglot',
+  },
+
+  // Toolbar popup
   popup: {
-    title: 'Polyglot Web Translator',
-    subtitle: 'Select text on any page to translate',
-    noApiKeys: 'No API Keys Configured',
-    noApiKeysDesc: 'Add at least one AI provider API key to start translating.',
-    openSettings: 'Open Settings',
-    currentProvider: 'Current Provider',
-    notSet: 'Not set',
+    title: 'Polyglot',
+    subtitle: 'AI translation, anywhere on the web',
+    noApiKeys: 'Add an API key to get started',
+    noApiKeysDesc:
+      'Connect Gemini, OpenAI, Claude or OpenRouter. Your key stays on this device.',
+    openSettings: 'Open settings',
+    quickTranslate: 'Quick translate',
+    quickTranslatePlaceholder: 'Paste or type text to translate…',
+    translateAction: 'Translate',
+    translating: 'Translating…',
+    resultLabel: 'Translation',
+    provider: 'Provider',
+    targetLanguage: 'Translate into',
     model: 'Model',
-    configuredProviders: 'Configured Providers',
-    tip: 'Tip:',
-    tipText: 'Select any text on a webpage, then right-click or use Ctrl+Shift+T to translate.',
+    notSet: 'Not set',
+    noModelSelected: 'No model selected',
+    noModelHint: 'Pick a model for this provider in Settings.',
+    missingKeyHint: 'This provider has no API key yet.',
+    openHistory: 'History',
+    historyUnavailable: 'The side panel is only available in Chrome and Edge.',
+    configuredProviders: 'Connected providers',
+    tip: 'Tip',
+    tipText: 'Select text on any page, then use the floating button, right-click, or {shortcut}.',
+    charactersLeft: '{count} characters left',
   },
 
-  // Options
+  // Options page
   options: {
-    title: 'Polyglot Web Translator Settings',
-    subtitle: 'Configure your AI providers and translation preferences',
-    
-    // Tabs
-    tabProviders: 'API Providers',
+    title: 'Settings',
+    subtitle: 'Connect your AI providers and tune how translations appear.',
+
+    // Navigation
+    tabProviders: 'API providers',
     tabPreferences: 'Preferences',
-    
+
     // Provider section
-    apiKeyInfo: 'API keys are stored securely in your browser\'s encrypted storage. They are never sent to our servers.',
-    apiKey: 'API Key',
-    apiKeyPlaceholder: 'Enter your {provider} API key',
-    apiKeyValidation: 'API key will be validated when you save settings',
-    configured: 'Configured',
-    
+    apiKeyInfo:
+      'Keys are stored in your browser’s local extension storage and are sent only to the provider you chose. They never reach a server of ours — there isn’t one.',
+    apiKey: 'API key',
+    apiKeyPlaceholder: 'Paste your {provider} key',
+    apiKeyValidation: 'Checked with the provider as soon as you paste it.',
+    configured: 'Connected',
+    notConfigured: 'Not connected',
+    getApiKey: 'Get a key',
+    showKey: 'Show key',
+    hideKey: 'Hide key',
+    testKey: 'Test',
+    testingKey: 'Testing…',
+    keyValid: 'Key works',
+
     // Model section
     modelLabel: 'Model',
-    refreshModels: 'Refresh List',
-    refreshingModels: 'Refreshing...',
-    modelsLoading: 'Loading models...',
-    modelsLoaded: '{count} models loaded',
-    enterApiKeyForModels: 'Enter API Key for model list',
+    modelSearchPlaceholder: 'Filter models…',
+    refreshModels: 'Refresh',
+    refreshingModels: 'Refreshing…',
+    modelsLoading: 'Loading models…',
+    modelsLoaded: '{count} models available',
+    modelsFiltered: '{count} of {total} models',
+    enterApiKeyForModels: 'Add an API key to load models',
     noModelsAvailable: 'No models available',
-    apiKeyRequired: 'API Key required',
+    noModelsMatch: 'No model matches your filter',
+    apiKeyRequired: 'API key required',
     selectModel: 'Select a model',
-    
+    modelRequired: 'Choose a model, otherwise this provider cannot translate.',
+
     // Preferences - Translation
-    translationSettings: 'Translation Settings',
-    defaultProvider: 'Default Provider',
-    defaultTargetLang: 'Default Target Language',
-    autoDetectLang: 'Auto-detect source language',
-    
+    translationSettings: 'Translation',
+    translationSettingsDesc: 'What gets used when you translate a selection.',
+    defaultProvider: 'Default provider',
+    defaultProviderMissingKey: 'This provider has no API key yet — translations will fail.',
+    defaultTargetLang: 'Target language',
+    autoDetectLang: 'Detect the source language automatically',
+    autoDetectLangDesc: 'Let the model work out what it is reading instead of assuming.',
+
     // Preferences - Interface
-    interfaceSettings: 'Interface Settings',
+    interfaceSettings: 'Appearance',
+    interfaceSettingsDesc: 'How the extension looks and where results show up.',
     theme: 'Theme',
-    themeAuto: 'Auto (System)',
+    themeAuto: 'Match system',
     themeLight: 'Light',
     themeDark: 'Dark',
-    themeHint: 'Theme changes apply immediately to all extension pages',
-    
-    language: 'Interface Language',
-    languageHint: 'Language changes apply immediately to all extension pages',
-    
-    displayMode: 'Display Mode',
-    displayPopup: 'Inline Popup Only',
-    displaySidepanel: 'Side Panel Only',
+    themeHint: 'Applied immediately across every extension page.',
+
+    language: 'Interface language',
+    languageHint: 'Applied immediately across every extension page.',
+
+    displayMode: 'Show translations in',
+    displayPopup: 'A card on the page',
+    displaySidepanel: 'The side panel',
     displayBoth: 'Both',
-    
-    floatingButton: 'Show floating translate button on text selection',
-    contextMenu: 'Enable context menu (right-click) translation',
-    
-    // Validation
-    validationError: 'Please fix the validation errors above before saving',
+    displayModeHint:
+      'Side panel delivery falls back to the on-page card whenever the panel is closed.',
+    displayModeUnsupported: 'This browser has no side panel, so results always use the on-page card.',
+
+    triggers: 'Triggers',
+    triggersDesc: 'How a translation gets started.',
+    floatingButton: 'Floating button on text selection',
+    floatingButtonDesc: 'A small button appears next to whatever you highlight.',
+    contextMenu: 'Right-click menu entry',
+    contextMenuDesc: 'Adds “Translate with Polyglot” to the browser context menu.',
+    keyboardShortcut: 'Keyboard shortcut',
+    keyboardShortcutDesc: 'Change it at {url}.',
+    changeShortcut: 'Change',
+
+    // Connection status
+    statusConnected: 'Ready',
+    statusChecking: 'Checking…',
+    statusNeedsKey: 'No key yet',
+    statusProblem: 'Needs attention',
+    keyChecking: 'Checking this key…',
+    keyWorks: 'Key accepted',
+    modelChecking: 'Testing this model…',
+    modelTrying: 'Testing {model}…',
+    modelWorks: 'This model works',
+    modelFailed: 'This model did not work',
+    autoTried: '{count} other models were tried automatically — none of them answered either.',
+    chooseAnotherModel: 'Pick a different model from the list.',
+    sampleLabel: 'Sample',
+    modeAuto: 'Automatic',
+    modeManual: 'I choose',
+    modeAutoHint:
+      'The extension keeps this provider on a model that works. If the current one is retired or runs out of quota, it moves to the next best and tells you.',
+    modeManualHint:
+      'This exact model is used and never swapped. If it stops working, translations fail until you pick another one.',
+    modelSwitched: '{from} stopped working, so the model below was selected instead.',
+    recommendedTag: 'Recommended',
+    recommendedPicked: 'Chosen for you — change it any time.',
+    useAsDefault: 'Use by default',
+    defaultBadge: 'Default',
+    defaultExplainer: 'This provider is used when you translate from a page.',
+    savedAutomatically: 'Changes save automatically',
+    retryCheck: 'Check again',
+    validationError: 'Fix the highlighted problems, then save again.',
   },
 
-  // Side Panel
+  // First-run guided setup
+  setup: {
+    title: 'Let’s get you translating',
+    subtitle: 'Four short steps. You can change anything later.',
+    stepProvider: 'Provider',
+    stepLanguage: 'Language',
+    stepKey: 'Your key',
+    stepReady: 'Ready',
+
+    providerQuestion: 'Which AI provider do you want to use?',
+    providerHint: 'You need an account with one of these. They all work well — pick whichever you already have.',
+    providerFree: 'Has a free tier',
+
+    languageQuestion: 'What should text be translated into?',
+    languageHint:
+      'The language you read in. Everything you select on a page arrives in this language, and you can override it per translation from the toolbar popup.',
+
+    keyQuestion: 'Paste your {provider} API key',
+    keyHint: 'It is stored on this device only. We check it as soon as you paste it.',
+    keyGet: 'Where do I get a key?',
+    keyChecking: 'Checking your key…',
+    keyBad: 'That key was not accepted',
+    modelPicking: 'Picking the best model for you…',
+
+    readyTitle: 'All set',
+    readyDesc:
+      '{provider} is connected with {model} and is now your default. Text you select on any page will be translated into {language}.',
+    readySample: 'Test translation',
+    finish: 'Start translating',
+    changeProvider: 'Use a different provider',
+    startOver: 'Start over',
+    skip: 'Set this up later',
+  },
+
+  // Side panel
   sidePanel: {
-    title: 'Translation History',
-    searchPlaceholder: 'Search translations...',
-    exportHistory: 'Export history',
-    clearHistory: 'Clear all history',
-    clearConfirm: 'Are you sure you want to clear all translation history?',
+    title: 'Polyglot',
+    tabHistory: 'History',
+    tabCompose: 'Translate',
+
+    composeTitle: 'Translate text',
+    composePlaceholder: 'Type or paste anything…',
+    composeAction: 'Translate',
+    composeEmpty: 'Your translation will appear here.',
+    latest: 'Latest',
+
+    searchPlaceholder: 'Search history…',
+    exportHistory: 'Export as JSON',
+    clearHistory: 'Clear history',
+    clearConfirmTitle: 'Clear translation history?',
+    clearConfirm: 'All {count} saved translations will be deleted from this device. This cannot be undone.',
     noHistory: 'No translations yet',
-    noHistoryHint: 'Select text on any webpage to translate',
-    noSearchResults: 'No translations match your search',
+    noHistoryHint: 'Select text on any page, or use the Translate tab above.',
+    noSearchResults: 'Nothing matches your search',
+    clearSearch: 'Clear search',
     translationCount: '{count} translation',
     translationsCount: '{count} translations',
-    matchingSearch: 'matching "{query}"',
+    matchingSearch: 'matching “{query}”',
     copyTranslation: 'Copy translation',
+    deleteEntry: 'Delete this entry',
+    original: 'Original',
+    translation: 'Translation',
   },
 
-  // Translation Popup
+  // On-page translation card
   translationPopup: {
-    title: 'AI Translator',
-    translationError: 'Translation Error',
-    connectionError: 'Failed to connect to translation service',
+    title: 'Polyglot',
+    sourceLabel: 'Original',
+    translationLabel: 'Translation',
+    translating: 'Translating…',
+    translationError: 'Translation failed',
+    connectionError: 'Could not reach the translation service',
+    retry: 'Try again',
+    showMore: 'Show full text',
+    showLess: 'Show less',
+  },
+
+  // Dictionary card shown for single-word lookups
+  dictionary: {
+    meaning: 'Meaning',
+    pronunciation: 'Pronunciation (IPA)',
+    partOfSpeech: 'Part of speech',
+    synonyms: 'Synonyms',
+    antonyms: 'Antonyms',
+    truncated: 'The model hit its length limit — this translation is incomplete.',
+    pos: {
+      noun: 'Noun',
+      verb: 'Verb',
+      adjective: 'Adjective',
+      adverb: 'Adverb',
+      pronoun: 'Pronoun',
+      preposition: 'Preposition',
+      conjunction: 'Conjunction',
+      interjection: 'Interjection',
+      phrase: 'Phrase',
+      other: 'Other',
+    },
   },
 
   // Languages
   languages: {
     en: 'English',
+    tr: 'Turkish',
     es: 'Spanish',
     fr: 'French',
     de: 'German',
     it: 'Italian',
     pt: 'Portuguese',
+    nl: 'Dutch',
+    pl: 'Polish',
     ru: 'Russian',
+    uk: 'Ukrainian',
+    ar: 'Arabic',
+    fa: 'Persian',
+    hi: 'Hindi',
     ja: 'Japanese',
     ko: 'Korean',
     zh: 'Chinese (Simplified)',
-    ar: 'Arabic',
-    hi: 'Hindi',
-    tr: 'Turkish',
+    id: 'Indonesian',
+    vi: 'Vietnamese',
+    el: 'Greek',
+    sv: 'Swedish',
+    az: 'Azerbaijani',
   },
 
   // Providers
@@ -140,36 +299,44 @@ export const en = {
 
   // Footer
   footer: {
-    localSecure: 'Local & Secure Storage',
+    localSecure: 'Stored locally, never uploaded',
     github: 'GitHub',
-    privacyTerms: 'Privacy & Terms',
-    openSource: 'Open Source',
-    
+    privacyTerms: 'Privacy & terms',
+    openSource: 'Open source',
+    coffee: 'Buy me a coffee',
+
     // Privacy Modal
-    privacyTitle: 'Privacy Policy & Terms',
+    privacyTitle: 'Privacy policy & terms',
     closeModal: 'Close',
-    
+
     // Privacy Content
-    privacyIntro: 'Polyglot Web Translator is a free, open-source, non-commercial browser extension that prioritizes user privacy and transparency.',
-    
-    zeroDataTitle: 'Zero-Data Collection',
-    zeroDataDesc: 'We do not collect any user data. The developer has absolutely no access to your translated texts, browsing history, or any personal information.',
-    
-    localStorageTitle: 'Local Storage Only',
-    localStorageDesc: 'All data stays on your device. Your API keys, preferences, and translation history are stored exclusively in your browser\'s local storage.',
-    
-    directCommTitle: 'Direct Communication',
-    directCommDesc: 'No intermediary servers. When you translate text, the request is sent directly from your browser to the AI service provider. There is no backend server maintained by the developer.',
-    
-    disclaimerTitle: 'Disclaimer & Cost Warning',
-    byokTitle: 'BYOK - Bring Your Own Key',
-    byokDesc: 'This tool is an interface only. API costs are your responsibility. Each translation request consumes tokens/credits from your API account.',
-    
-    noLiabilityTitle: 'No Liability',
-    noLiabilityDesc: 'The developer cannot be held liable for any API usage costs, incorrect translations, or any damages arising from the use of this extension.',
-    
-    licenseTitle: 'MIT License',
-    licenseDesc: 'This software is provided "AS-IS" under the MIT License without warranty of any kind.',
+    privacyIntro:
+      'Polyglot Web Translator is a free, open-source, non-commercial browser extension that prioritises user privacy and transparency.',
+
+    zeroDataTitle: 'Zero data collection',
+    zeroDataDesc:
+      'We do not collect any user data. The developer has no access to your translated texts, browsing history, or any personal information.',
+
+    localStorageTitle: 'Local storage only',
+    localStorageDesc:
+      'All data stays on your device. Your API keys, preferences, and translation history are stored exclusively in your browser’s local storage.',
+
+    directCommTitle: 'Direct communication',
+    directCommDesc:
+      'No intermediary servers. When you translate text, the request goes straight from your browser to the AI provider. There is no backend maintained by the developer.',
+
+    disclaimerTitle: 'Disclaimer & cost warning',
+    byokTitle: 'BYOK — bring your own key',
+    byokDesc:
+      'This tool is an interface only. API costs are your responsibility: every translation consumes tokens or credits from your own account.',
+
+    noLiabilityTitle: 'No liability',
+    noLiabilityDesc:
+      'The developer cannot be held liable for API usage costs, incorrect translations, or any damages arising from the use of this extension.',
+
+    licenseTitle: 'MIT licence',
+    licenseDesc:
+      'This software is provided “as is” under the MIT Licence, without warranty of any kind.',
   },
 };
 

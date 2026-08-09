@@ -25,6 +25,10 @@ export default defineConfig({
       '@': resolve(__dirname, './src')
     }
   },
+  // Vite would otherwise copy all of public/ — including manifest.firefox.json,
+  // which must not ship inside the Chrome package. The explicit copy targets
+  // above are the whole list.
+  publicDir: false,
   build: {
     outDir: 'dist',
     emptyOutDir: false, // Don't empty - content-script.js and background.js are already built

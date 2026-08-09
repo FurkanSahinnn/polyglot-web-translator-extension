@@ -10,6 +10,8 @@ export default defineConfig({
       '@': resolve(__dirname, './src')
     }
   },
+  // Static assets are copied by the page build; this pass emits only the script.
+  publicDir: false,
   build: {
     outDir: 'dist',
     emptyOutDir: false,

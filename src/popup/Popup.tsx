@@ -1,228 +1,484 @@
-import { useState, useEffect } from 'react';
-import { storage } from '@/shared/browser-api';
-import { STORAGE_KEYS, PROVIDERS } from '@/shared/constants';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  browserAPI,
+  runtime,
+  storage,
+  supportsSidePanel,
+  supportsSidebarAction
+} from '@/shared/browser-api';
+import {
+  COMMON_LANGUAGES,
+  DEFAULT_PREFERENCES,
+  MAX_SELECTION_LENGTH,
+  PROVIDERS,
+  PROVIDER_IDS,
+  STORAGE_KEYS
+} from '@/shared/constants';
 import { useTheme } from '@/shared/useTheme';
 import { useLanguage } from '@/shared/useLanguage';
-import type { UserPreferences, ApiKeys, ProviderType } from '@/shared/types';
+import { errorMessage, reportError } from '@/shared/logger';
+import {
+  AlertIcon,
+  CheckCircleIcon,
+  GitHubIcon,
+  CoffeeIcon,
+  HistoryIcon,
+  SettingsIcon,
+  ShieldIcon,
+  SparkleIcon
+} from '@/shared/icons';
+import {
+  Badge,
+  Button,
+  Callout,
+  CopyButton,
+  DictionaryDetails,
+  IconButton,
+  Select,
+  TextArea
+} from '@/shared/ui';
+import type {
+  ApiKeys,
+  DictionaryEntry,
+  ProviderType,
+  TranslationResponsePayload,
+  UserPreferences
+} from '@/shared/types';
+
+const SHORTCUT = navigator.platform.toLowerCase().includes('mac')
+  ? '⌘⇧T'
+  : 'Ctrl+Shift+T';
 
 export default function Popup() {
-  const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [apiKeys, setApiKeys] = useState<ApiKeys>({});
   const [isLoading, setIsLoading] = useState(true);
-  const { isDark } = useTheme();
-  const { t } = useLanguage();
+
+  const [draft, setDraft] = useState('');
+  const [translation, setTranslation] = useState('');
+  const [dictionary, setDictionary] = useState<DictionaryEntry | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [translationError, setTranslationError] = useState('');
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Applies the dark class to <html>; the popup itself has no light/dark switch.
+  useTheme();
+  const { t, formatMessage } = useLanguage();
 
   useEffect(() => {
-    loadSettings();
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const data = await storage.get<{ preferences: UserPreferences; apiKeys: ApiKeys }>([
+          STORAGE_KEYS.PREFERENCES,
+          STORAGE_KEYS.API_KEYS
+        ]);
+        if (cancelled) return;
+        setPreferences({ ...DEFAULT_PREFERENCES, ...(data.preferences ?? {}) });
+        setApiKeys(data.apiKeys ?? {});
+      } catch (error) {
+        reportError('load popup settings', error);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const loadSettings = async () => {
-    try {
-      const data = await storage.get<{ preferences: UserPreferences; apiKeys: ApiKeys }>([
-        STORAGE_KEYS.PREFERENCES,
-        STORAGE_KEYS.API_KEYS
-      ]);
+  const connectedProviders = useMemo(
+    () => PROVIDER_IDS.filter((id) => Boolean(apiKeys[id]?.trim())),
+    [apiKeys]
+  );
 
-      setPreferences(data.preferences || null);
-      setApiKeys(data.apiKeys || {});
+  const activeProvider = preferences.defaultProvider;
+  const activeModel = preferences.selectedModels?.[activeProvider]?.trim() ?? '';
+  const activeProviderHasKey = Boolean(apiKeys[activeProvider]?.trim());
+  const needsSetup = connectedProviders.length === 0;
+  const canTranslate =
+    draft.trim().length > 0 && activeProviderHasKey && activeModel.length > 0 && !isTranslating;
+
+  /** Persist immediately so the on-page trigger uses the same choice. */
+  const persistPreference = useCallback(
+    async <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => {
+      setPreferences((current) => {
+        const next = { ...current, [key]: value };
+        void storage.set({ [STORAGE_KEYS.PREFERENCES]: next }).catch((error: unknown) => {
+          reportError('save preference', error);
+        });
+        return next;
+      });
+    },
+    []
+  );
+
+  const openOptions = () => chrome.runtime.openOptionsPage();
+
+  // Chrome/Edge use the side panel; Firefox exposes the same page as a sidebar.
+  const canOpenHistory = supportsSidePanel() || supportsSidebarAction();
+
+  const openHistory = async () => {
+    try {
+      if (supportsSidePanel()) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        // Must run inside this click handler — the browser only opens a panel
+        // during a user gesture, and a round trip through the worker loses it.
+        if (typeof tab?.windowId === 'number') {
+          await chrome.sidePanel.open({ windowId: tab.windowId });
+        }
+      } else {
+        const host = browserAPI as unknown as { sidebarAction?: { open: () => Promise<void> } };
+        await host.sidebarAction?.open();
+      }
+      window.close();
     } catch (error) {
-      console.error('Failed to load settings:', error);
-    } finally {
-      setIsLoading(false);
+      reportError('open history panel', error);
     }
   };
 
-  const openOptionsPage = () => {
-    chrome.runtime.openOptionsPage();
+  const translate = async () => {
+    const text = draft.trim();
+    if (!text || isTranslating) return;
+
+    setIsTranslating(true);
+    setTranslation('');
+    setDictionary(null);
+    setTruncated(false);
+    setTranslationError('');
+    setCopied(false);
+
+    try {
+      const response = await runtime.sendMessage<TranslationResponsePayload>({
+        type: 'TRANSLATE',
+        payload: {
+          text,
+          provider: activeProvider,
+          targetLang: preferences.defaultTargetLang,
+          model: activeModel,
+          origin: 'extension-page'
+        }
+      });
+
+      if (response?.success && response.result) {
+        setTranslation(response.result.translation);
+        setDictionary(response.result.dictionary ?? null);
+        setTruncated(Boolean(response.result.truncated));
+      } else {
+        setTranslationError(response?.error ?? t.translationPopup.translationError);
+      }
+    } catch (error) {
+      setTranslationError(errorMessage(error, t.translationPopup.connectionError));
+    } finally {
+      setIsTranslating(false);
+    }
   };
 
-  const hasApiKey = (provider: string) => {
-    return !!(apiKeys as any)[provider];
+  const copyResult = async () => {
+    if (!translation) return;
+    try {
+      await navigator.clipboard.writeText(translation);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const onInputKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void translate();
+    }
   };
 
   if (isLoading) {
     return (
-      <div className="w-80 p-6 bg-white dark:bg-gray-900">
-        <div className="flex items-center justify-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-        </div>
+      <div className="flex h-56 w-[380px] items-center justify-center bg-white dark:bg-slate-950">
+        <span className="h-7 w-7 animate-spin rounded-full border-2 border-slate-200 border-t-brand-600 dark:border-slate-700 dark:border-t-brand-400" />
       </div>
     );
   }
 
-  const configuredProviders = Object.keys(PROVIDERS).filter(hasApiKey);
-  const needsSetup = configuredProviders.length === 0;
-
   return (
-    <div className="w-80 bg-white dark:bg-gray-900">
-      {/* Header */}
-      <div className="bg-gradient-to-r from-blue-600 to-purple-600 text-white p-4">
-        <div className="flex items-center gap-3">
-          <img 
-            src={isDark ? "/icons/polyglot_web_translator_logo_dark_theme.png" : "/icons/polyglot_web_translator_logo_white_theme.png"}
-            alt="Polyglot Web Translator" 
-            className="w-10 h-10"
-          />
-          <div>
-            <h1 className="text-xl font-bold">{t.popup.title}</h1>
-            <p className="text-sm text-white/80">
-              {t.popup.subtitle}
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="flex w-[380px] flex-col bg-slate-50 dark:bg-slate-950">
+      <Header
+        title={t.popup.title}
+        subtitle={t.popup.subtitle}
+        onOpenSettings={openOptions}
+        settingsLabel={t.common.settings}
+      />
 
-      {/* Content */}
-      <div className="p-4">
-        {needsSetup ? (
-          <div className="text-center py-6">
-            <svg
-              className="mx-auto h-12 w-12 text-gray-400"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"
-              />
-            </svg>
-            <h3 className="mt-4 text-sm font-medium text-gray-900 dark:text-gray-100">
+      {needsSetup ? (
+        <div className="p-4">
+          <div className="surface-card px-5 py-7 text-center">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400">
+              <SparkleIcon className="h-6 w-6" />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {t.popup.noApiKeys}
-            </h3>
-            <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            </h2>
+            <p className="mx-auto mt-1.5 max-w-[16rem] text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               {t.popup.noApiKeysDesc}
             </p>
-            <button
-              onClick={openOptionsPage}
-              className="mt-4 inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-            >
+            <Button variant="primary" className="mt-5" onClick={openOptions}>
               {t.popup.openSettings}
-            </button>
+            </Button>
           </div>
-        ) : (
-          <div className="space-y-4">
-            {/* Current Provider & Model */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                {t.popup.currentProvider}
-              </label>
-              <div className="text-base font-semibold text-gray-900 dark:text-gray-100">
-                {preferences?.defaultProvider
-                  ? t.providers[preferences.defaultProvider as keyof typeof t.providers]
-                  : t.popup.notSet}
-              </div>
-              {preferences?.defaultProvider && preferences?.selectedModels && (
-                <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  {t.popup.model}: {preferences.selectedModels[preferences.defaultProvider as ProviderType]}
-                </div>
-              )}
+        </div>
+      ) : (
+        <div className="space-y-3 p-4">
+          {/* Quick translate ------------------------------------------------ */}
+          <section className="surface-card overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700/70">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {t.popup.quickTranslate}
+              </span>
+              <span className="text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                {draft.length}/{MAX_SELECTION_LENGTH}
+              </span>
             </div>
 
-            {/* Configured Providers */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                {t.popup.configuredProviders}
-              </label>
-              <div className="space-y-1">
-                {configuredProviders.map((provider) => (
-                  <div
-                    key={provider}
-                    className="flex items-center text-sm text-gray-600 dark:text-gray-400"
-                  >
-                    <svg
-                      className="h-4 w-4 text-green-500 mr-2"
-                      fill="currentColor"
-                      viewBox="0 0 20 20"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                    {t.providers[provider as keyof typeof t.providers]}
-                  </div>
+            <TextArea
+              ref={inputRef}
+              rows={3}
+              value={draft}
+              maxLength={MAX_SELECTION_LENGTH}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onInputKeyDown}
+              placeholder={t.popup.quickTranslatePlaceholder}
+              className="rounded-none border-0 bg-transparent focus:ring-0 dark:bg-transparent"
+            />
+
+            <div className="flex items-center gap-2 border-t border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700/70 dark:bg-slate-800/40">
+              <Select
+                aria-label={t.popup.provider}
+                value={activeProvider}
+                onChange={(event) =>
+                  void persistPreference('defaultProvider', event.target.value as ProviderType)
+                }
+                className="h-8 min-w-0 flex-1 py-0 text-xs"
+              >
+                {PROVIDER_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {PROVIDERS[id].shortName}
+                    {apiKeys[id]?.trim() ? '' : ' •'}
+                  </option>
+                ))}
+              </Select>
+
+              <Select
+                aria-label={t.popup.targetLanguage}
+                value={preferences.defaultTargetLang}
+                onChange={(event) => void persistPreference('defaultTargetLang', event.target.value)}
+                className="h-8 w-[7.5rem] shrink-0 py-0 text-xs"
+              >
+                {COMMON_LANGUAGES.map((language) => (
+                  <option key={language.code} value={language.code}>
+                    {t.languages[language.code] ?? language.name}
+                  </option>
+                ))}
+              </Select>
+
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={translate}
+                disabled={!canTranslate}
+                loading={isTranslating}
+                className="shrink-0"
+              >
+                {isTranslating ? t.popup.translating : t.popup.translateAction}
+              </Button>
+            </div>
+          </section>
+
+          {!activeProviderHasKey && (
+            <Callout tone="warning" icon={<AlertIcon className="h-4 w-4" />}>
+              {t.popup.missingKeyHint}
+            </Callout>
+          )}
+
+          {activeProviderHasKey && !activeModel && (
+            <Callout
+              tone="warning"
+              icon={<AlertIcon className="h-4 w-4" />}
+              action={
+                <Button size="sm" variant="secondary" onClick={openOptions}>
+                  {t.popup.openSettings}
+                </Button>
+              }
+            >
+              {t.popup.noModelHint}
+            </Callout>
+          )}
+
+          {translationError && (
+            <Callout
+              tone="danger"
+              icon={<AlertIcon className="h-4 w-4" />}
+              title={t.translationPopup.translationError}
+            >
+              {translationError}
+            </Callout>
+          )}
+
+          {translation && (
+            <section className="surface-card overflow-hidden">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700/70">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  {t.popup.resultLabel}
+                </span>
+                <CopyButton
+                  compact
+                  copied={copied}
+                  onCopy={copyResult}
+                  labelCopy={t.common.copy}
+                  labelCopied={t.common.copied}
+                />
+              </div>
+              <div className="scrollbar-thin max-h-52 overflow-y-auto px-3 py-2.5">
+                {dictionary ? (
+                  <DictionaryDetails entry={dictionary} labels={t.dictionary} />
+                ) : (
+                  <p className="break-anywhere whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+                    {translation}
+                  </p>
+                )}
+                {truncated && (
+                  <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
+                    <AlertIcon className="mt-px h-3.5 w-3.5 shrink-0" />
+                    {t.dictionary.truncated}
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Status --------------------------------------------------------- */}
+          <section className="surface-card px-3 py-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-slate-700 dark:text-slate-200">
+                  {t.providers[activeProvider]}
+                </p>
+                <p className="truncate text-[11px] text-slate-400 dark:text-slate-500" title={activeModel}>
+                  {activeModel || t.popup.noModelSelected}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                {connectedProviders.map((id) => (
+                  <Badge key={id} tone="success">
+                    <CheckCircleIcon className="h-3 w-3" />
+                    {PROVIDERS[id].shortName}
+                  </Badge>
                 ))}
               </div>
             </div>
+          </section>
 
-            {/* Quick Actions */}
-            <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
-              <button
-                onClick={openOptionsPage}
-                className="w-full inline-flex justify-center items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-              >
-                <svg
-                  className="h-4 w-4 mr-2"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                  />
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                  />
-                </svg>
-                {t.common.settings}
-              </button>
-            </div>
-
-            {/* Usage Hint */}
-            <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-              <p className="text-xs text-blue-800 dark:text-blue-200">
-                <strong>{t.popup.tip}</strong> {t.popup.tipText}
-              </p>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Footer */}
-      <div className="border-t border-gray-200 dark:border-gray-700 px-4 py-2 bg-gray-50 dark:bg-gray-800/50">
-        <div className="flex items-center justify-between text-xs">
-          <div className="flex items-center gap-1 text-gray-500 dark:text-gray-400">
-            <svg className="w-3 h-3 text-green-500" fill="currentColor" viewBox="0 0 20 20">
-              <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
-            </svg>
-            <span>{t.footer.localSecure}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <a
-              href="https://buymeacoffee.com/furkansahinnn"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-yellow-500 hover:text-yellow-600 transition-colors"
-              title="Buy Me a Coffee"
+          {/* Actions -------------------------------------------------------- */}
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="secondary"
+              onClick={openHistory}
+              disabled={!canOpenHistory}
+              title={canOpenHistory ? undefined : t.popup.historyUnavailable}
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M20.216 6.415l-.132-.666c-.119-.598-.388-1.163-1.001-1.379-.197-.069-.42-.098-.57-.241-.152-.143-.196-.366-.231-.572-.065-.378-.125-.756-.192-1.133-.057-.325-.102-.69-.25-.987-.195-.4-.597-.634-.996-.788a5.723 5.723 0 00-.626-.194c-1-.263-2.05-.36-3.077-.416a25.834 25.834 0 00-3.7.062c-.915.083-1.88.184-2.75.5-.318.116-.646.256-.888.501-.297.302-.393.77-.177 1.146.154.267.415.456.692.58.36.162.737.284 1.123.366 1.075.238 2.189.331 3.287.37 1.218.05 2.437.01 3.65-.118.299-.033.598-.073.896-.119.352-.054.578-.513.474-.834-.124-.383-.457-.531-.834-.473-.466.074-.96.108-1.382.146-1.177.08-2.358.082-3.536.006a22.228 22.228 0 01-1.157-.107c-.086-.01-.18-.025-.258-.036-.243-.036-.484-.08-.724-.13-.111-.027-.111-.185 0-.212h.005c.277-.06.557-.108.838-.147h.002c.131-.009.263-.032.394-.048a25.076 25.076 0 013.426-.12c.674.019 1.347.067 2.017.144l.228.031c.267.04.533.088.798.145.392.085.895.113 1.07.542.055.137.08.288.111.431l.319 1.484a.237.237 0 01-.199.284h-.003c-.037.006-.075.01-.112.015a36.704 36.704 0 01-4.743.295 37.059 37.059 0 01-4.699-.304c-.14-.017-.293-.042-.417-.06-.326-.048-.649-.108-.973-.161-.393-.065-.768-.032-1.123.161-.29.16-.527.404-.675.701-.154.316-.199.66-.267 1-.069.34-.176.707-.135 1.056.087.753.613 1.365 1.37 1.502a39.69 39.69 0 0011.343.376.483.483 0 01.535.53l-.071.697-1.018 9.907c-.041.41-.047.832-.125 1.237-.122.637-.553 1.028-1.182 1.171-.577.131-1.165.2-1.756.205-.656.004-1.31-.025-1.966-.022-.699.004-1.556-.06-2.095-.58-.475-.458-.54-1.174-.605-1.793l-.731-7.013-.322-3.094c-.037-.351-.286-.695-.678-.678-.336.015-.718.3-.678.679l.228 2.185.949 9.112c.147 1.344 1.174 2.068 2.446 2.272.742.12 1.503.144 2.257.156.966.016 1.942.053 2.892-.122 1.408-.258 2.465-1.198 2.616-2.657.34-3.332.683-6.663 1.024-9.995l.215-2.087a.484.484 0 01.39-.426c.402-.078.787-.212 1.074-.518.455-.488.546-1.124.385-1.766zm-1.478.772c-.145.137-.363.201-.578.233-2.416.359-4.866.54-7.308.46-1.748-.06-3.477-.254-5.207-.498-.17-.024-.353-.055-.47-.18-.22-.236-.111-.71-.054-.995.052-.26.152-.609.463-.646.484-.057 1.046.148 1.526.22.577.088 1.156.159 1.737.212 2.48.226 5.002.19 7.472-.14.45-.06.899-.13 1.345-.21.399-.072.84-.206 1.08.206.166.281.188.657.162.974a.544.544 0 01-.169.364z"/>
-              </svg>
-            </a>
-            <a
-              href="https://github.com/FurkanSahinnn/polyglot-web-translator-extension"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
-              title="GitHub"
-            >
-              <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.17 6.839 9.49.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.831.092-.646.35-1.086.636-1.336-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.167 22 16.418 22 12c0-5.523-4.477-10-10-10z" />
-              </svg>
-            </a>
+              <HistoryIcon className="h-4 w-4" />
+              {t.popup.openHistory}
+            </Button>
+            <Button variant="secondary" onClick={openOptions}>
+              <SettingsIcon className="h-4 w-4" />
+              {t.common.settings}
+            </Button>
           </div>
+
+          <p className="px-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">{t.popup.tip}:</span>{' '}
+            {formatMessage(t.popup.tipText, { shortcut: SHORTCUT })}
+          </p>
         </div>
-      </div>
+      )}
+
+      <Footer localSecureLabel={t.footer.localSecure} coffeeLabel={t.footer.coffee} />
     </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+
+function Header({
+  title,
+  subtitle,
+  onOpenSettings,
+  settingsLabel
+}: {
+  title: string;
+  subtitle: string;
+  onOpenSettings: () => void;
+  settingsLabel: string;
+}) {
+  return (
+    <header className="brand-gradient flex items-center gap-3 px-4 py-3.5 text-white">
+      {/* The header is always the brand gradient, so the light-on-dark mark is
+          correct regardless of the user's theme. */}
+      <img
+        src="/icons/polyglot_web_translator_logo_dark_theme.png"
+        alt=""
+        className="h-9 w-9 shrink-0 rounded-lg bg-white/15 p-1"
+      />
+      <div className="min-w-0 flex-1">
+        <h1 className="truncate text-[15px] font-semibold leading-tight">{title}</h1>
+        <p className="truncate text-[11px] leading-tight text-white/75">{subtitle}</p>
+      </div>
+      <IconButton label={settingsLabel} tone="onBrand" onClick={onOpenSettings}>
+        <SettingsIcon className="h-[18px] w-[18px]" />
+      </IconButton>
+    </header>
+  );
+}
+
+function Footer({
+  localSecureLabel,
+  coffeeLabel
+}: {
+  localSecureLabel: string;
+  coffeeLabel: string;
+}) {
+  return (
+    <footer className="flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-slate-900">
+      <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+        <ShieldIcon className="h-3.5 w-3.5 text-emerald-500" />
+        {localSecureLabel}
+      </span>
+      <span className="flex items-center gap-1">
+        <a
+          href="https://buymeacoffee.com/furkansahinnn"
+          target="_blank"
+          rel="noopener noreferrer"
+          title={coffeeLabel}
+          aria-label={coffeeLabel}
+          className="rounded-md p-1.5 text-amber-500 transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-500/10"
+        >
+          <CoffeeIcon className="h-4 w-4" />
+        </a>
+        <a
+          href="https://github.com/FurkanSahinnn/polyglot-web-translator-extension"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="GitHub"
+          aria-label="GitHub"
+          className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+        >
+          <GitHubIcon className="h-4 w-4" />
+        </a>
+      </span>
+    </footer>
   );
 }

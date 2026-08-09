@@ -1,54 +1,103 @@
 /**
- * Background Service Worker for Polyglot Web Translator Extension
- * Handles translation API calls, context menu, and extension lifecycle
+ * Background Service Worker for Polyglot Web Translator
+ *
+ * Owns everything that must not live in a content script: API keys, network
+ * calls to the providers, the context menu, the history store, and routing a
+ * finished translation to whichever surface the user asked for.
  */
 
 import { storage } from '@/shared/browser-api';
-import { STORAGE_KEYS, DEFAULT_PREFERENCES } from '@/shared/constants';
+import {
+  DEFAULT_PREFERENCES,
+  MAX_HISTORY_ENTRIES,
+  MAX_SELECTION_LENGTH,
+  MODEL_PROBE_TEXT,
+  STORAGE_KEYS
+} from '@/shared/constants';
+import { getTranslations, type LanguageCode } from '@/shared/i18n';
+import { debug, debugWarn, errorMessage, reportError } from '@/shared/logger';
+import { generateId } from '@/shared/utils';
 import type {
+  ApiKeys,
   ExtensionMessage,
+  HistoryEntry,
+  ModelCheckResult,
+  ProviderChecks,
+  ProviderType,
   TranslateMessagePayload,
+  TranslationErrorCode,
   TranslationResponsePayload,
-  UserPreferences
+  UserPreferences,
+  ValidationResult
 } from '@/shared/types';
+import type { TranslationOutput } from './api/shared';
 import { translateWithGemini } from './api/gemini';
 import { translateWithOpenAI } from './api/openai';
 import { translateWithClaude } from './api/claude';
 import { translateWithOpenRouter } from './api/openrouter';
-import { validateGeminiKey, validateOpenAIKey, validateClaudeKey, validateOpenRouterKey } from './api/validate';
+import {
+  validateGeminiKey,
+  validateOpenAIKey,
+  validateClaudeKey,
+  validateOpenRouterKey
+} from './api/validate';
 
-console.log('Polyglot Web Translator: Background service worker loaded');
+debug('background worker loaded');
+
+const CONTEXT_MENU_ID = 'translate-selection';
+
+/** A translation failure that already carries a UI-actionable reason. */
+class TranslationError extends Error {
+  constructor(message: string, readonly code: TranslationErrorCode) {
+    super(message);
+    this.name = 'TranslationError';
+  }
+}
+
+// ======================
+// Preferences
+// ======================
+
+async function readPreferences(): Promise<UserPreferences> {
+  try {
+    const data = await storage.get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES]);
+    return { ...DEFAULT_PREFERENCES, ...(data.preferences ?? {}) };
+  } catch (error) {
+    reportError('read preferences', error);
+    return DEFAULT_PREFERENCES;
+  }
+}
 
 // ======================
 // Security: Rate Limiting
 // ======================
+
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
 const RATE_LIMIT_WINDOW_MS = 60000; // 1 minute
 
-// Different limits for different operations
 const RATE_LIMITS: Record<string, number> = {
-  translate: 30,           // 30 translations per minute
-  validate_gemini: 10,     // 10 validations per minute per provider
+  translate: 30, // 30 translations per minute
+  validate_gemini: 10,
   validate_openai: 10,
   validate_claude: 10,
   validate_openrouter: 10,
-  default: 20              // Default limit
+  default: 20
 };
 
 function checkRateLimit(key: string): boolean {
   const now = Date.now();
   const entry = rateLimitMap.get(key);
-  const maxRequests = RATE_LIMITS[key] || RATE_LIMITS.default;
-  
+  const maxRequests = RATE_LIMITS[key] ?? RATE_LIMITS.default;
+
   if (!entry || now > entry.resetTime) {
     rateLimitMap.set(key, { count: 1, resetTime: now + RATE_LIMIT_WINDOW_MS });
     return true;
   }
-  
+
   if (entry.count >= maxRequests) {
     return false;
   }
-  
+
   entry.count++;
   return true;
 }
@@ -56,489 +105,638 @@ function checkRateLimit(key: string): boolean {
 // ======================
 // Security: Input Validation
 // ======================
+
 const API_KEY_PATTERNS: Record<string, RegExp> = {
-  gemini: /^[A-Za-z0-9_-]{30,50}$/, // Google API keys
-  openai: /^sk-[A-Za-z0-9_-]{40,60}$/, // OpenAI keys start with sk-
-  claude: /^sk-ant-[A-Za-z0-9_-]{80,120}$/, // Anthropic keys start with sk-ant-
-  openrouter: /^sk-or-[A-Za-z0-9_-]{40,80}$/ // OpenRouter keys start with sk-or-
+  gemini: /^[A-Za-z0-9_-]{30,50}$/,
+  openai: /^sk-[A-Za-z0-9_-]{20,200}$/,
+  claude: /^sk-ant-[A-Za-z0-9_-]{20,200}$/,
+  openrouter: /^sk-or-[A-Za-z0-9_-]{20,200}$/
 };
 
-function validateApiKeyFormat(provider: string, apiKey: string): { valid: boolean; error?: string } {
+function validateApiKeyFormat(provider: string, apiKey: unknown): ValidationResult {
   if (!apiKey || typeof apiKey !== 'string') {
     return { valid: false, error: 'API key is required' };
   }
-  
+
   const trimmedKey = apiKey.trim();
-  
+
   if (trimmedKey.length < 20) {
     return { valid: false, error: 'API key is too short' };
   }
-  
-  if (trimmedKey.length > 200) {
+  if (trimmedKey.length > 250) {
     return { valid: false, error: 'API key is too long' };
   }
-  
-  // Check for common invalid characters (potential injection)
-  if (/[<>"'`;&|]/.test(trimmedKey)) {
+  // Anything outside the printable key alphabet is a paste accident at best.
+  if (/[<>"'`;&|\s]/.test(trimmedKey)) {
     return { valid: false, error: 'API key contains invalid characters' };
   }
-  
-  // Provider-specific format validation (warning only, don't block)
+
   const pattern = API_KEY_PATTERNS[provider];
   if (pattern && !pattern.test(trimmedKey)) {
-    console.warn(`API key for ${provider} doesn't match expected format - proceeding anyway`);
+    debugWarn(`${provider} key does not match the expected shape — trying anyway`);
   }
-  
+
   return { valid: true };
 }
 
-// Create context menu immediately when service worker loads
-createContextMenu();
+// ======================
+// Side panel presence
+// ======================
 
 /**
- * Initialize extension on install
+ * Side panels announce themselves over a long-lived port, which is the only
+ * reliable way to know whether one is currently visible.
  */
-chrome.runtime.onInstalled.addListener(async (details) => {
-  console.log('Polyglot Web Translator: Extension installed/updated', details.reason);
+const openSidePanels = new Set<chrome.runtime.Port>();
 
-  // Initialize default settings
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'polyglot-sidepanel') return;
+
+  openSidePanels.add(port);
+  debug('side panel connected');
+
+  port.onDisconnect.addListener(() => {
+    openSidePanels.delete(port);
+    void chrome.runtime.lastError;
+    debug('side panel disconnected');
+  });
+});
+
+function isSidePanelOpen(): boolean {
+  return openSidePanels.size > 0;
+}
+
+/**
+ * Best-effort side panel open. Chrome only allows this inside a user gesture,
+ * which context menu and command handlers provide but message handlers do not.
+ */
+async function tryOpenSidePanel(tabId?: number, windowId?: number): Promise<boolean> {
+  if (typeof chrome.sidePanel?.open !== 'function') return false;
+
   try {
-    const data = await storage.get<{ preferences?: UserPreferences }>([STORAGE_KEYS.PREFERENCES]);
+    if (typeof windowId === 'number') {
+      await chrome.sidePanel.open({ windowId });
+    } else if (typeof tabId === 'number') {
+      await chrome.sidePanel.open({ tabId });
+    } else {
+      return false;
+    }
+    return true;
+  } catch (error) {
+    debugWarn('side panel open refused', errorMessage(error));
+    return false;
+  }
+}
+
+// ======================
+// Lifecycle
+// ======================
+
+chrome.runtime.onInstalled.addListener(async (details) => {
+  debug('installed/updated', details.reason);
+
+  try {
+    const data = await storage.get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES]);
     if (!data.preferences) {
       await storage.set({
         [STORAGE_KEYS.PREFERENCES]: DEFAULT_PREFERENCES,
         [STORAGE_KEYS.API_KEYS]: {},
         [STORAGE_KEYS.HISTORY]: []
       });
-      console.log('Polyglot Web Translator: Default settings initialized');
+      debug('default settings written');
     }
   } catch (error) {
-    console.error('Failed to initialize settings:', error);
+    reportError('initialize settings', error);
   }
 
-  // Recreate context menu on install/update
-  createContextMenu();
+  await syncContextMenu();
 });
 
+chrome.runtime.onStartup.addListener(() => {
+  void syncContextMenu();
+});
+
+// The worker can be respawned by any event, so the menu is rebuilt on load too.
+void syncContextMenu();
+
 /**
- * Create context menu for translation
+ * Create, relabel or remove the context menu so it always matches the
+ * `enableContextMenu` preference and the chosen interface language.
  */
-function createContextMenu() {
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: 'translate-selection',
-      title: 'Translate with Polyglot',
-      contexts: ['selection']
+async function syncContextMenu(): Promise<void> {
+  const preferences = await readPreferences();
+  const t = getTranslations((preferences.language ?? 'en') as LanguageCode);
+
+  await new Promise<void>((resolve) => {
+    chrome.contextMenus.removeAll(() => {
+      void chrome.runtime.lastError;
+      resolve();
     });
   });
+
+  if (!preferences.enableContextMenu) {
+    debug('context menu disabled by preference');
+    return;
+  }
+
+  chrome.contextMenus.create(
+    {
+      id: CONTEXT_MENU_ID,
+      title: t.contextMenu.translateSelection,
+      contexts: ['selection']
+    },
+    () => {
+      const error = chrome.runtime.lastError;
+      if (error) debugWarn('context menu create failed', error.message);
+    }
+  );
 }
 
-/**
- * Handle context menu clicks
- */
+// Keep the menu and its label in sync when settings change elsewhere.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes[STORAGE_KEYS.PREFERENCES]) return;
+
+  const previous = changes[STORAGE_KEYS.PREFERENCES].oldValue as UserPreferences | undefined;
+  const next = changes[STORAGE_KEYS.PREFERENCES].newValue as UserPreferences | undefined;
+
+  if (
+    previous?.enableContextMenu !== next?.enableContextMenu ||
+    previous?.language !== next?.language
+  ) {
+    void syncContextMenu();
+  }
+});
+
+// ======================
+// Translation triggers
+// ======================
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === 'translate-selection' && info.selectionText && tab?.id) {
-    console.log('Context menu translation requested. Text length:', info.selectionText.length);
+  if (info.menuItemId !== CONTEXT_MENU_ID || !info.selectionText || !tab?.id) return;
 
-    try {
-      // Get user preferences
-      const data = await storage.get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES]);
-      const preferences = data.preferences || DEFAULT_PREFERENCES;
+  const preferences = await readPreferences();
 
-      // Function to send translation request
-      const sendTranslationRequest = (tabId: number) => {
-        chrome.tabs.sendMessage(tabId, {
-          type: 'SHOW_TRANSLATION_UI',
-          payload: {
-            text: info.selectionText,
-            provider: preferences.defaultProvider,
-            targetLang: preferences.defaultTargetLang,
-            model: preferences.selectedModels[preferences.defaultProvider]
-          }
-        }, (_response) => {
-          if (chrome.runtime.lastError) {
-            console.error('Failed to send message:', chrome.runtime.lastError.message);
-          } else {
-            console.log('Translation request sent successfully');
-          }
-        });
-      };
-
-      // Try to send message first
-      chrome.tabs.sendMessage(tab.id, {
-        type: 'SHOW_TRANSLATION_UI',
-        payload: {
-          text: info.selectionText,
-          provider: preferences.defaultProvider,
-          targetLang: preferences.defaultTargetLang,
-          model: preferences.selectedModels[preferences.defaultProvider]
-        }
-      }, (_response) => {
-        if (chrome.runtime.lastError) {
-          console.log('Content script not loaded, injecting...');
-          // Content script not loaded, inject it
-          chrome.scripting.executeScript({
-            target: { tabId: tab.id! },
-            files: ['content-script.js']
-          }).then(() => {
-            console.log('Content script injected, retrying...');
-            // Retry after a short delay
-            setTimeout(() => sendTranslationRequest(tab.id!), 200);
-          }).catch(err => {
-            console.error('Failed to inject content script:', err);
-            // Show error notification to user
-            chrome.notifications?.create({
-              type: 'basic',
-              iconUrl: 'icons/icons-dark-theme/icon128.png',
-              title: 'Translation Failed',
-              message: 'Cannot translate on this page. Try refreshing the page.'
-            });
-          });
-        } else {
-          console.log('Translation request sent successfully');
-        }
-      });
-    } catch (error) {
-      console.error('Error handling context menu click:', error);
-    }
+  // A context menu click is a user gesture, so this is the one reliable place
+  // we are allowed to reveal the side panel on the user's behalf.
+  if (preferences.displayMode !== 'popup') {
+    await tryOpenSidePanel(tab.id, tab.windowId);
   }
+
+  await dispatchToContentScript(tab.id, {
+    text: info.selectionText,
+    provider: preferences.defaultProvider,
+    targetLang: preferences.defaultTargetLang,
+    model: preferences.selectedModels?.[preferences.defaultProvider] ?? ''
+  });
 });
 
-/**
- * Handle keyboard shortcut commands
- */
 chrome.commands.onCommand.addListener(async (command) => {
-  if (command === 'translate-selection') {
-    console.log('Keyboard shortcut triggered');
+  if (command !== 'translate-selection') return;
 
-    // Get active tab
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id) {
-      // Send message to content script to translate selected text
-      chrome.tabs.sendMessage(tab.id, {
-        type: 'TRANSLATE_SELECTION_COMMAND',
-        payload: {}
-      });
-    }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return;
+
+  const preferences = await readPreferences();
+  if (preferences.displayMode !== 'popup') {
+    await tryOpenSidePanel(tab.id, tab.windowId);
   }
+
+  chrome.tabs.sendMessage(tab.id, { type: 'TRANSLATE_SELECTION_COMMAND', payload: {} }, () => {
+    // No content script on this page (chrome://, PDF viewer, store pages…).
+    void chrome.runtime.lastError;
+  });
 });
 
 /**
- * Verify message sender is from extension context
+ * Ask the content script to render a translation, injecting it first if the tab
+ * predates the extension being installed or reloaded.
  */
-function isValidExtensionSender(sender: chrome.runtime.MessageSender): boolean {
-  // Must have an ID matching our extension
-  if (!sender.id || sender.id !== chrome.runtime.id) {
-    return false;
+async function dispatchToContentScript(
+  tabId: number,
+  payload: {
+    text: string;
+    provider: ProviderType;
+    targetLang: string;
+    model: string;
   }
-  
-  // If from a tab, must be from extension pages (popup, options, sidepanel)
-  // Content scripts will have sender.tab but that's expected
-  if (sender.url) {
-    const url = new URL(sender.url);
-    // Allow chrome-extension:// URLs (our extension pages)
-    if (url.protocol === 'chrome-extension:') {
-      return true;
-    }
-    // Allow content scripts (they have sender.tab)
-    if (sender.tab) {
-      return true;
-    }
+): Promise<void> {
+  const message = { type: 'SHOW_TRANSLATION_UI', payload };
+
+  const delivered = await new Promise<boolean>((resolve) => {
+    chrome.tabs.sendMessage(tabId, message, () => resolve(!chrome.runtime.lastError));
+  });
+
+  if (delivered) return;
+
+  debug('content script missing, injecting');
+
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['content-script.js'] });
+    // Give the freshly injected script a tick to register its listener.
+    setTimeout(() => {
+      chrome.tabs.sendMessage(tabId, message, () => void chrome.runtime.lastError);
+    }, 200);
+  } catch (error) {
+    reportError('inject content script', error);
+    chrome.notifications?.create({
+      type: 'basic',
+      iconUrl: 'icons/icons-dark-theme/icon128.png',
+      title: 'Polyglot Web Translator',
+      message: 'This page does not allow translation. Try reloading it first.'
+    });
   }
-  
-  return true; // Default allow if from extension context
 }
 
-/**
- * Handle messages from content scripts and popup
- */
-chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendResponse) => {
-  console.log('Background received message:', message.type, 'from:', sender.url || 'unknown');
+// ======================
+// Messaging
+// ======================
 
-  // Verify sender is from our extension
-  if (!isValidExtensionSender(sender)) {
-    console.warn('Message rejected: invalid sender', sender);
+/**
+ * Extension pages (popup, options, side panel) are trusted with API keys and
+ * destructive history operations; content scripts are not.
+ *
+ * The decision is made on the sender's origin alone. Checking `sender.tab` here
+ * would be wrong: `options_page` is hosted in an ordinary tab, so the settings
+ * page carries a `tab` exactly like a content script does, and testing a key
+ * from Settings would be refused as unauthorised. A content script's `url` is
+ * the http(s) page it runs in, so the origin check already excludes it.
+ */
+function isExtensionPage(sender: chrome.runtime.MessageSender): boolean {
+  if (sender.id !== chrome.runtime.id) return false;
+  return Boolean(sender.url?.startsWith(chrome.runtime.getURL('')));
+}
+
+chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id) {
+    debugWarn('rejected message from foreign sender');
     sendResponse({ error: 'Unauthorized sender' });
     return false;
   }
 
-  if (message.type === 'TRANSLATE') {
-    // Security: Rate limiting for translations (30 per minute)
-    if (!checkRateLimit('translate')) {
-      sendResponse({
-        success: false,
-        error: 'Too many translation requests. Please wait a moment.'
-      });
-      return true;
-    }
-    
-    console.log('Processing TRANSLATE message...');
-    handleTranslation(message.payload as TranslateMessagePayload)
-      .then((response) => {
-        console.log('Translation successful, sending response');
-        sendResponse(response);
-      })
-      .catch((error) => {
-        console.error('Translation error:', error);
+  debug('message', message.type);
+
+  switch (message.type) {
+    case 'TRANSLATE': {
+      if (!checkRateLimit('translate')) {
         sendResponse({
           success: false,
-          error: error.message || 'Translation failed'
+          error: 'Too many translation requests. Please wait a moment.',
+          errorCode: 'rate-limited'
+        } satisfies TranslationResponsePayload);
+        return true;
+      }
+
+      handleTranslation(message.payload as TranslateMessagePayload)
+        .then(sendResponse)
+        .catch((error: unknown) => {
+          reportError('translate', error);
+          sendResponse({
+            success: false,
+            error: errorMessage(error, 'Translation failed'),
+            errorCode: error instanceof TranslationError ? error.code : 'unknown'
+          } satisfies TranslationResponsePayload);
         });
-      });
 
-    // Return true to indicate async response
-    return true;
-  }
+      return true;
+    }
 
-  if (message.type === 'GET_SETTINGS') {
-    // Security: Only return API keys to extension pages, not content scripts
-    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
-    
-    if (isContentScript) {
-      // Content scripts only get preferences (no API keys)
+    case 'GET_SETTINGS': {
+      const trusted = isExtensionPage(sender);
+
+      readPreferences()
+        .then(async (preferences) => {
+          if (!trusted) {
+            // Content scripts never see API keys.
+            sendResponse({
+              preferences,
+              sidePanelOpen: isSidePanelOpen(),
+              sidePanelSupported: typeof chrome.sidePanel?.open === 'function'
+            });
+            return;
+          }
+
+          const keys = await storage.get<{ apiKeys: ApiKeys }>([STORAGE_KEYS.API_KEYS]);
+          sendResponse({
+            preferences,
+            apiKeys: keys.apiKeys ?? {},
+            sidePanelOpen: isSidePanelOpen(),
+            sidePanelSupported: typeof chrome.sidePanel?.open === 'function'
+          });
+        })
+        .catch((error: unknown) => sendResponse({ error: errorMessage(error) }));
+
+      return true;
+    }
+
+    case 'GET_HISTORY': {
+      readHistory()
+        .then((history) => sendResponse({ history }))
+        .catch((error: unknown) => sendResponse({ history: [], error: errorMessage(error) }));
+      return true;
+    }
+
+    case 'DELETE_HISTORY_ENTRY': {
+      if (!isExtensionPage(sender)) {
+        sendResponse({ success: false, error: 'Unauthorized' });
+        return true;
+      }
+
+      const { id } = message.payload as { id: string };
+      readHistory()
+        .then((history) =>
+          storage.set({ [STORAGE_KEYS.HISTORY]: history.filter((entry) => entry.id !== id) })
+        )
+        .then(() => sendResponse({ success: true }))
+        .catch((error: unknown) => sendResponse({ success: false, error: errorMessage(error) }));
+
+      return true;
+    }
+
+    case 'CLEAR_HISTORY': {
+      if (!isExtensionPage(sender)) {
+        sendResponse({ success: false, error: 'Unauthorized' });
+        return true;
+      }
+
       storage
-        .get<{ preferences?: UserPreferences }>([STORAGE_KEYS.PREFERENCES])
-        .then((data) => sendResponse({ preferences: data.preferences }))
-        .catch((error) => sendResponse({ error: error.message }));
-    } else {
-      // Extension pages (popup, options, sidepanel) get full settings
-      storage
-        .get([STORAGE_KEYS.PREFERENCES, STORAGE_KEYS.API_KEYS])
-        .then((data) => sendResponse(data))
-        .catch((error) => sendResponse({ error: error.message }));
-    }
+        .set({ [STORAGE_KEYS.HISTORY]: [] })
+        .then(() => sendResponse({ success: true }))
+        .catch((error: unknown) => sendResponse({ success: false, error: errorMessage(error) }));
 
-    return true;
-  }
-
-  if (message.type === 'GET_HISTORY') {
-    storage
-      .get<{ history: any[] }>([STORAGE_KEYS.HISTORY])
-      .then((data) => sendResponse({ history: data.history || [] }))
-      .catch((error) => sendResponse({ history: [], error: error.message }));
-
-    return true;
-  }
-
-  if (message.type === 'DELETE_HISTORY_ENTRY') {
-    // Security: Only allow history deletion from extension pages
-    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
-    
-    if (isContentScript) {
-      console.warn('History deletion rejected from content script');
-      sendResponse({ success: false, error: 'Unauthorized' });
       return true;
     }
-    
-    const { id } = message.payload as { id: string };
 
-    storage
-      .get<{ history: any[] }>([STORAGE_KEYS.HISTORY])
-      .then(async (data) => {
-        const history = data.history || [];
-        const filteredHistory = history.filter(entry => entry.id !== id);
-        await storage.set({ [STORAGE_KEYS.HISTORY]: filteredHistory });
-        sendResponse({ success: true });
-      })
-      .catch((error) => sendResponse({ success: false, error: error.message }));
+    case 'OPEN_OPTIONS_PAGE': {
+      chrome.runtime.openOptionsPage();
+      sendResponse({ success: true });
+      return false;
+    }
 
-    return true;
-  }
-
-  if (message.type === 'CLEAR_HISTORY') {
-    // Security: Only allow history clearing from extension pages
-    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
-    
-    if (isContentScript) {
-      console.warn('History clearing rejected from content script');
-      sendResponse({ success: false, error: 'Unauthorized' });
+    case 'OPEN_SIDE_PANEL': {
+      const { windowId, tabId } = (message.payload ?? {}) as { windowId?: number; tabId?: number };
+      tryOpenSidePanel(tabId ?? sender.tab?.id, windowId ?? sender.tab?.windowId)
+        .then((opened) => sendResponse({ success: opened }))
+        .catch(() => sendResponse({ success: false }));
       return true;
     }
-    
-    storage
-      .set({ [STORAGE_KEYS.HISTORY]: [] })
-      .then(() => sendResponse({ success: true }))
-      .catch((error) => sendResponse({ success: false, error: error.message }));
 
-    return true;
-  }
+    case 'VALIDATE_MODEL': {
+      if (!isExtensionPage(sender)) {
+        sendResponse({ ok: false, error: 'Model checks can only run from the extension’s own pages.' });
+        return true;
+      }
 
-  if (message.type === 'VALIDATE_API_KEY') {
-    // Security: Only allow API key validation from extension pages, not content scripts
-    const isContentScript = sender.tab !== undefined && sender.url && !sender.url.startsWith('chrome-extension://');
-    
-    if (isContentScript) {
-      console.warn('API key validation rejected from content script');
-      sendResponse({ valid: false, error: 'Unauthorized: API key validation not allowed from content scripts' });
+      const { provider, apiKey, model, targetLang } = message.payload as {
+        provider: ProviderType;
+        apiKey: string;
+        model: string;
+        targetLang: string;
+      };
+
+      if (!checkRateLimit(`validate_${provider}`)) {
+        sendResponse({ ok: false, error: 'Too many checks. Please wait a minute.' });
+        return true;
+      }
+
+      probeModel(provider, apiKey, model, targetLang)
+        .then(sendResponse)
+        .catch((error: unknown) => sendResponse({ ok: false, error: errorMessage(error) }));
+
       return true;
     }
-    
-    const { provider, apiKey, model } = message.payload as { provider: string; apiKey: string; model: string };
-    
-    // Security: Rate limiting - prevent brute force/spam
-    const rateLimitKey = `validate_${provider}`;
-    if (!checkRateLimit(rateLimitKey)) {
-      console.warn('Rate limit exceeded for API key validation');
-      sendResponse({ valid: false, error: 'Too many validation requests. Please wait a minute.' });
-      return true;
-    }
-    
-    // Security: Input validation - check key format
-    const formatCheck = validateApiKeyFormat(provider, apiKey);
-    if (!formatCheck.valid) {
-      sendResponse({ valid: false, error: formatCheck.error });
-      return true;
-    }
-    
-    validateApiKey(provider, apiKey, model)
-      .then((result) => sendResponse(result))
-      .catch((error) => sendResponse({ valid: false, error: error.message }));
 
-    return true;
+    case 'VALIDATE_API_KEY': {
+      if (!isExtensionPage(sender)) {
+        debugWarn('key validation rejected for sender', sender.url);
+        sendResponse({
+          valid: false,
+          error: 'Key checks can only run from the extension’s own pages.'
+        });
+        return true;
+      }
+
+      const { provider, apiKey } = message.payload as { provider: string; apiKey: string };
+
+      if (!checkRateLimit(`validate_${provider}`)) {
+        sendResponse({ valid: false, error: 'Too many validation requests. Please wait a minute.' });
+        return true;
+      }
+
+      const formatCheck = validateApiKeyFormat(provider, apiKey);
+      if (!formatCheck.valid) {
+        sendResponse(formatCheck);
+        return true;
+      }
+
+      validateApiKey(provider, apiKey.trim())
+        .then(sendResponse)
+        .catch((error: unknown) => sendResponse({ valid: false, error: errorMessage(error) }));
+
+      return true;
+    }
+
+    default:
+      return false;
   }
 });
 
-/**
- * Handle translation request
- */
+// ======================
+// Translation
+// ======================
+
 async function handleTranslation(
   payload: TranslateMessagePayload
 ): Promise<TranslationResponsePayload> {
-  console.log('Translation requested:', payload);
+  const text = (payload?.text ?? '').trim();
 
-  // Get API keys
-  const data = await storage.get<{ apiKeys: any }>([STORAGE_KEYS.API_KEYS]);
-  const apiKeys = data.apiKeys || {};
+  if (!text) {
+    throw new TranslationError('Nothing to translate.', 'empty-text');
+  }
+  if (text.length > MAX_SELECTION_LENGTH) {
+    throw new TranslationError(
+      `Selection is too long (${text.length} characters, limit ${MAX_SELECTION_LENGTH}).`,
+      'empty-text'
+    );
+  }
 
-  // Check if API key exists for the provider
-  const apiKey = apiKeys[payload.provider];
+  const preferences = await readPreferences();
+  const provider = payload.provider ?? preferences.defaultProvider;
+  const targetLang = payload.targetLang || preferences.defaultTargetLang;
+  const model = payload.model || preferences.selectedModels?.[provider] || '';
+
+  const data = await storage.get<{ apiKeys: ApiKeys }>([STORAGE_KEYS.API_KEYS]);
+  const apiKey = data.apiKeys?.[provider]?.trim();
+
   if (!apiKey) {
-    throw new Error(`No API key configured for ${payload.provider}. Please add your API key in settings.`);
+    throw new TranslationError(
+      `No API key saved for ${provider}. Add one in Settings to start translating.`,
+      'no-api-key'
+    );
   }
 
-  // Call the appropriate API based on provider
-  let translatedText: string;
-  
+  if (!model) {
+    throw new TranslationError(
+      `No model selected for ${provider}. Choose one in Settings → API Providers.`,
+      'no-model'
+    );
+  }
+
+  let output: TranslationOutput;
   try {
-    switch (payload.provider) {
-      case 'gemini':
-        translatedText = await translateWithGemini(
-          payload.text,
-          payload.targetLang,
-          apiKey,
-          payload.model
-        );
-        break;
-      
-      case 'openai':
-        translatedText = await translateWithOpenAI(
-          payload.text,
-          payload.targetLang,
-          apiKey,
-          payload.model
-        );
-        break;
-      
-      case 'claude':
-        translatedText = await translateWithClaude(
-          payload.text,
-          payload.targetLang,
-          apiKey,
-          payload.model
-        );
-        break;
-      
-      case 'openrouter':
-        translatedText = await translateWithOpenRouter(
-          payload.text,
-          payload.targetLang,
-          apiKey,
-          payload.model
-        );
-        break;
-      
-      default:
-        throw new Error(`Unsupported provider: ${payload.provider}`);
-    }
-  } catch (error: any) {
-    console.error('Translation API error:', error);
-    throw new Error(error.message || 'Translation failed');
+    output = await callProvider(provider, text, targetLang, apiKey, model);
+  } catch (error) {
+    // Settings trusts a cached verdict so it does not re-spend tokens on a pair
+    // it already proved. A real translation just disproved it — most likely the
+    // model was retired — so drop the verdict and let Settings re-check, and in
+    // automatic mode move the provider onto something that answers.
+    await invalidateProviderCheck(provider);
+    throw error;
   }
 
-  const result = {
-    translation: translatedText,
-    detectedSourceLang: payload.sourceLang || 'auto',
-    provider: payload.provider,
-    model: payload.model,
-    timestamp: Date.now()
+  const entry: HistoryEntry = {
+    id: generateId(),
+    originalText: text,
+    translation: output.text,
+    detectedSourceLang: payload.sourceLang ?? 'auto',
+    sourceLang: payload.sourceLang ?? 'auto',
+    targetLang,
+    provider,
+    model,
+    timestamp: Date.now(),
+    truncated: output.truncated || undefined,
+    dictionary: output.dictionary
   };
 
-  // Save to history
-  try {
-    const historyData = await storage.get<{ history: any[] }>([STORAGE_KEYS.HISTORY]);
-    const history = historyData.history || [];
+  await appendHistory(entry);
 
-    history.unshift({
-      id: `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-      originalText: payload.text,
-      ...result,
-      sourceLang: result.detectedSourceLang,
-      targetLang: payload.targetLang
-    });
-
-    // Keep only last 100 entries
-    if (history.length > 100) {
-      history.splice(100);
-    }
-
-    await storage.set({ [STORAGE_KEYS.HISTORY]: history });
-  } catch (error) {
-    console.error('Failed to save to history:', error);
-  }
+  // Any open side panel mirrors the result immediately.
+  chrome.runtime.sendMessage({ type: 'TRANSLATION_BROADCAST', payload: { entry } }, () => {
+    void chrome.runtime.lastError;
+  });
 
   return {
     success: true,
-    result
+    result: {
+      translation: entry.translation,
+      detectedSourceLang: entry.detectedSourceLang,
+      provider,
+      model,
+      timestamp: entry.timestamp,
+      truncated: entry.truncated,
+      dictionary: entry.dictionary
+    }
   };
 }
 
-/**
- * Keep service worker alive (Manifest V3 workaround)
- */
-chrome.runtime.onStartup.addListener(() => {
-  console.log('Polyglot Web Translator: Service worker started');
-});
+/** Forget that a provider was ever proven, so Settings checks it again. */
+async function invalidateProviderCheck(provider: ProviderType): Promise<void> {
+  try {
+    const data = await storage.get<{ providerChecks: ProviderChecks }>([
+      STORAGE_KEYS.PROVIDER_CHECKS
+    ]);
+    const checks = data.providerChecks ?? {};
+    const existing = checks[provider];
+    if (!existing) return;
 
-/**
- * Validate API key
- */
-async function validateApiKey(
-  provider: string,
-  apiKey: string,
-  model: string
-): Promise<{ valid: boolean; error?: string }> {
-  console.log('Validating API key for provider:', provider);
-
-  switch (provider) {
-    case 'gemini':
-      return await validateGeminiKey(apiKey, model);
-    
-    case 'openai':
-      return await validateOpenAIKey(apiKey, model);
-    
-    case 'claude':
-      return await validateClaudeKey(apiKey, model);
-    
-    case 'openrouter':
-      return await validateOpenRouterKey(apiKey, model);
-    
-    default:
-      return {
-        valid: false,
-        error: `Unsupported provider: ${provider}`
-      };
+    await storage.set({
+      [STORAGE_KEYS.PROVIDER_CHECKS]: {
+        ...checks,
+        [provider]: { ...existing, modelValid: false, checkedAt: undefined }
+      }
+    });
+  } catch (error) {
+    reportError('invalidate provider check', error);
   }
 }
 
-// Export for testing
+function callProvider(
+  provider: ProviderType,
+  text: string,
+  targetLang: string,
+  apiKey: string,
+  model: string
+): Promise<TranslationOutput> {
+  switch (provider) {
+    case 'gemini':
+      return translateWithGemini(text, targetLang, apiKey, model);
+    case 'openai':
+      return translateWithOpenAI(text, targetLang, apiKey, model);
+    case 'claude':
+      return translateWithClaude(text, targetLang, apiKey, model);
+    case 'openrouter':
+      return translateWithOpenRouter(text, targetLang, apiKey, model);
+    default:
+      return Promise.reject(new TranslationError(`Unsupported provider: ${provider}`, 'unknown'));
+  }
+}
+
+// ======================
+// History
+// ======================
+
+async function readHistory(): Promise<HistoryEntry[]> {
+  const data = await storage.get<{ history: HistoryEntry[] }>([STORAGE_KEYS.HISTORY]);
+  return Array.isArray(data.history) ? data.history : [];
+}
+
+async function appendHistory(entry: HistoryEntry): Promise<void> {
+  try {
+    const history = await readHistory();
+    history.unshift(entry);
+    await storage.set({ [STORAGE_KEYS.HISTORY]: history.slice(0, MAX_HISTORY_ENTRIES) });
+  } catch (error) {
+    reportError('save history', error);
+  }
+}
+
+// ======================
+// Key validation
+// ======================
+
+/**
+ * Try the chosen model on a real translation.
+ *
+ * A model can be listed in the catalogue and still fail in use — retired,
+ * not enabled for the account, or rejecting the request shape. Running the
+ * exact path a translation takes is the only check that proves the pair works,
+ * and its output doubles as a sample to show the user.
+ */
+async function probeModel(
+  provider: ProviderType,
+  apiKey: string,
+  model: string,
+  targetLang: string
+): Promise<ModelCheckResult> {
+  if (!apiKey?.trim()) return { ok: false, error: 'Add an API key first.' };
+  if (!model?.trim()) return { ok: false, error: 'No model selected.' };
+
+  try {
+    const output = await callProvider(
+      provider,
+      MODEL_PROBE_TEXT,
+      targetLang || DEFAULT_PREFERENCES.defaultTargetLang,
+      apiKey.trim(),
+      model.trim()
+    );
+    return { ok: true, sample: output.text };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error, 'The model did not respond.') };
+  }
+}
+
+function validateApiKey(provider: string, apiKey: string): Promise<ValidationResult> {
+  switch (provider) {
+    case 'gemini':
+      return validateGeminiKey(apiKey);
+    case 'openai':
+      return validateOpenAIKey(apiKey);
+    case 'claude':
+      return validateClaudeKey(apiKey);
+    case 'openrouter':
+      return validateOpenRouterKey(apiKey);
+    default:
+      return Promise.resolve({ valid: false, error: `Unsupported provider: ${provider}` });
+  }
+}
+
 export { handleTranslation };

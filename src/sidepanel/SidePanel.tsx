@@ -1,250 +1,636 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { runtime, storage } from '@/shared/browser-api';
+import {
+  COMMON_LANGUAGES,
+  DEFAULT_PREFERENCES,
+  MAX_SELECTION_LENGTH,
+  PROVIDERS,
+  PROVIDER_IDS,
+  STORAGE_KEYS
+} from '@/shared/constants';
 import { useTheme } from '@/shared/useTheme';
 import { useLanguage } from '@/shared/useLanguage';
-import type { HistoryEntry } from '@/shared/types';
+import { errorMessage, reportError } from '@/shared/logger';
+import { formatHistoryTimestamp } from '@/shared/utils';
+import {
+  AlertIcon,
+  DownloadIcon,
+  HistoryIcon,
+  SearchIcon,
+  SparkleIcon,
+  TrashIcon
+} from '@/shared/icons';
+import {
+  Badge,
+  Button,
+  Callout,
+  CopyButton,
+  DictionaryDetails,
+  EmptyState,
+  IconButton,
+  Modal,
+  Select,
+  TextArea
+} from '@/shared/ui';
+import { cn } from '@/shared/cn';
+import type { TranslationKeys } from '@/shared/i18n';
+import type {
+  ApiKeys,
+  ExtensionMessage,
+  HistoryEntry,
+  ProviderType,
+  TranslationBroadcastPayload,
+  TranslationResponsePayload,
+  UserPreferences
+} from '@/shared/types';
+
+type Tab = 'compose' | 'history';
 
 export default function SidePanel() {
+  const [tab, setTab] = useState<Tab>('compose');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [apiKeys, setApiKeys] = useState<ApiKeys>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
-  
-  // Theme hook - applies dark class to document
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [draft, setDraft] = useState('');
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [composeError, setComposeError] = useState('');
+  const [latest, setLatest] = useState<HistoryEntry | null>(null);
+
   useTheme();
   const { t, formatMessage } = useLanguage();
+  const copyTimer = useRef<number | null>(null);
 
-  // Load history on mount
-  useEffect(() => {
-    loadHistory();
+  /* ---------------------------------------------------------------- data */
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [{ history: response }, stored] = await Promise.all([
+        runtime.sendMessage<{ history?: HistoryEntry[] }>({ type: 'GET_HISTORY', payload: {} }),
+        storage.get<{ preferences: UserPreferences; apiKeys: ApiKeys }>([
+          STORAGE_KEYS.PREFERENCES,
+          STORAGE_KEYS.API_KEYS
+        ])
+      ]);
+
+      const entries = response ?? [];
+      setHistory(entries);
+      setLatest((current) => current ?? entries[0] ?? null);
+      setPreferences({ ...DEFAULT_PREFERENCES, ...(stored.preferences ?? {}) });
+      setApiKeys(stored.apiKeys ?? {});
+    } catch (error) {
+      reportError('load side panel', error);
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
-  const loadHistory = async () => {
-    setIsLoading(true);
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  // A long-lived port is how the worker knows a panel is visible, so it can
+  // route results here instead of onto the page.
+  useEffect(() => {
+    const port = chrome.runtime.connect({ name: 'polyglot-sidepanel' });
+    return () => port.disconnect();
+  }, []);
+
+  // Translations started elsewhere (page selection, context menu) land here live.
+  useEffect(() => {
+    const onMessage = (message: ExtensionMessage) => {
+      if (message.type !== 'TRANSLATION_BROADCAST') return;
+      const { entry } = message.payload as TranslationBroadcastPayload;
+      setHistory((current) => [entry, ...current.filter((item) => item.id !== entry.id)]);
+      setLatest(entry);
+    };
+
+    chrome.runtime.onMessage.addListener(onMessage);
+    return () => chrome.runtime.onMessage.removeListener(onMessage);
+  }, []);
+
+  // Keep provider/language pickers in step with the options page.
+  useEffect(() => {
+    const onChanged = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string
+    ) => {
+      if (area !== 'local') return;
+      const next = changes[STORAGE_KEYS.PREFERENCES]?.newValue as UserPreferences | undefined;
+      if (next) setPreferences({ ...DEFAULT_PREFERENCES, ...next });
+      const keys = changes[STORAGE_KEYS.API_KEYS]?.newValue as ApiKeys | undefined;
+      if (keys) setApiKeys(keys);
+    };
+
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    },
+    []
+  );
+
+  /* ------------------------------------------------------------- actions */
+
+  const activeProvider = preferences.defaultProvider;
+  const activeModel = preferences.selectedModels?.[activeProvider]?.trim() ?? '';
+  const canTranslate =
+    draft.trim().length > 0 &&
+    Boolean(apiKeys[activeProvider]?.trim()) &&
+    activeModel.length > 0 &&
+    !isTranslating;
+
+  const persistPreference = useCallback(
+    (key: keyof UserPreferences, value: UserPreferences[keyof UserPreferences]) => {
+      setPreferences((current) => {
+        const next = { ...current, [key]: value };
+        void storage.set({ [STORAGE_KEYS.PREFERENCES]: next }).catch((error: unknown) => {
+          reportError('save preference', error);
+        });
+        return next;
+      });
+    },
+    []
+  );
+
+  const translate = async () => {
+    const text = draft.trim();
+    if (!text || isTranslating) return;
+
+    setIsTranslating(true);
+    setComposeError('');
+
     try {
-      const response = await chrome.runtime.sendMessage({ type: 'GET_HISTORY', payload: {} });
-      if (response && response.history) {
-        setHistory(response.history);
+      const response = await runtime.sendMessage<TranslationResponsePayload>({
+        type: 'TRANSLATE',
+        payload: {
+          text,
+          provider: activeProvider,
+          targetLang: preferences.defaultTargetLang,
+          model: activeModel,
+          origin: 'extension-page'
+        }
+      });
+
+      if (!response?.success || !response.result) {
+        setComposeError(response?.error ?? t.translationPopup.translationError);
       }
+      // The result arrives through TRANSLATION_BROADCAST, so there is nothing
+      // to set here — one code path keeps `latest` and the list consistent.
     } catch (error) {
-      console.error('Failed to load history:', error);
+      setComposeError(errorMessage(error, t.translationPopup.connectionError));
+    } finally {
+      setIsTranslating(false);
     }
-    setIsLoading(false);
+  };
+
+  const copyEntry = async (entry: HistoryEntry) => {
+    try {
+      await navigator.clipboard.writeText(entry.translation);
+      setCopiedId(entry.id);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      setCopiedId(null);
+    }
   };
 
   const deleteEntry = async (id: string) => {
+    setHistory((current) => current.filter((entry) => entry.id !== id));
+    setLatest((current) => (current?.id === id ? null : current));
     try {
-      await chrome.runtime.sendMessage({ type: 'DELETE_HISTORY_ENTRY', payload: { id } });
-      setHistory(history.filter(entry => entry.id !== id));
+      await runtime.sendMessage({ type: 'DELETE_HISTORY_ENTRY', payload: { id } });
     } catch (error) {
-      console.error('Failed to delete entry:', error);
+      reportError('delete history entry', error);
+      void loadAll();
     }
   };
 
-  const clearAllHistory = async () => {
-    if (!confirm(t.sidePanel.clearConfirm)) return;
-
+  const clearHistory = async () => {
+    setShowClearConfirm(false);
+    setHistory([]);
+    setLatest(null);
     try {
-      await chrome.runtime.sendMessage({ type: 'CLEAR_HISTORY', payload: {} });
-      setHistory([]);
+      await runtime.sendMessage({ type: 'CLEAR_HISTORY', payload: {} });
     } catch (error) {
-      console.error('Failed to clear history:', error);
-    }
-  };
-
-  const copyToClipboard = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch (error) {
-      console.error('Failed to copy:', error);
+      reportError('clear history', error);
+      void loadAll();
     }
   };
 
   const exportHistory = () => {
-    const dataStr = JSON.stringify(history, null, 2);
-    const blob = new Blob([dataStr], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(history, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `polyglot-translator-history-${new Date().toISOString().split('T')[0]}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `polyglot-history-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Revoking straight away can cancel the download in some builds.
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
 
-  const formatDate = (timestamp: number) => {
-    const date = new Date(timestamp);
-    const now = new Date();
-    const diff = now.getTime() - date.getTime();
+  /* --------------------------------------------------------------- derived */
 
-    // Less than 24 hours
-    if (diff < 86400000) {
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
-    // Less than 7 days
-    if (diff < 604800000) {
-      return date.toLocaleDateString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-    }
-    // Older
-    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  };
+  const cardLabels = useMemo(
+    () => ({
+      original: t.sidePanel.original,
+      translation: t.sidePanel.translation,
+      copy: t.sidePanel.copyTranslation,
+      copied: t.common.copied,
+      remove: t.sidePanel.deleteEntry,
+      truncatedNotice: t.dictionary.truncated,
+      dictionary: t.dictionary
+    }),
+    [t]
+  );
 
-  // Filter history by search query
-  const filteredHistory = history.filter(entry => {
-    if (!searchQuery) return true;
-    const query = searchQuery.toLowerCase();
-    return (
-      entry.originalText.toLowerCase().includes(query) ||
-      entry.translation.toLowerCase().includes(query)
+  const filteredHistory = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return history;
+    return history.filter(
+      (entry) =>
+        entry.originalText.toLowerCase().includes(query) ||
+        entry.translation.toLowerCase().includes(query)
     );
-  });
+  }, [history, searchQuery]);
+
+  /* ----------------------------------------------------------------- view */
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      {/* Header */}
-      <div className="bg-gradient-to-r from-blue-600 to-purple-600 px-4 py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <img 
-              src="/icons/polyglot_web_translator_logo_dark_theme.png" 
-              alt="Polyglot" 
-              className="w-6 h-6"
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
+      <header className="brand-gradient shrink-0 px-4 pb-0 pt-3.5 text-white">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img
+              src="/icons/polyglot_web_translator_logo_dark_theme.png"
+              alt=""
+              className="h-7 w-7 shrink-0 rounded-md bg-white/15 p-0.5"
             />
-            <h1 className="text-white font-semibold text-lg">{t.sidePanel.title}</h1>
+            <h1 className="truncate text-[15px] font-semibold">{t.sidePanel.title}</h1>
           </div>
-          <div className="flex items-center space-x-2">
-            <button
+          <div className="flex shrink-0 items-center gap-0.5">
+            <IconButton
+              label={t.sidePanel.exportHistory}
+              tone="onBrand"
               onClick={exportHistory}
-              className="text-white/80 hover:text-white p-1.5 rounded-md hover:bg-white/10 transition-colors"
-              title={t.sidePanel.exportHistory}
+              disabled={history.length === 0}
             >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-            </button>
-            <button
-              onClick={clearAllHistory}
-              className="text-white/80 hover:text-white p-1.5 rounded-md hover:bg-white/10 transition-colors"
-              title={t.sidePanel.clearHistory}
+              <DownloadIcon className="h-4 w-4" />
+            </IconButton>
+            <IconButton
+              label={t.sidePanel.clearHistory}
+              tone="onBrand"
+              onClick={() => setShowClearConfirm(true)}
+              disabled={history.length === 0}
             >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-              </svg>
-            </button>
+              <TrashIcon className="h-4 w-4" />
+            </IconButton>
           </div>
         </div>
 
-        {/* Search */}
-        <div className="mt-3">
-          <div className="relative">
-            <svg
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-            <input
-              type="text"
-              placeholder={t.sidePanel.searchPlaceholder}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-white/50 text-sm focus:outline-none focus:ring-2 focus:ring-white/30"
+        <nav className="-mb-px mt-3 flex gap-1" aria-label={t.sidePanel.title}>
+          <TabButton active={tab === 'compose'} onClick={() => setTab('compose')}>
+            <SparkleIcon className="h-3.5 w-3.5" />
+            {t.sidePanel.tabCompose}
+          </TabButton>
+          <TabButton active={tab === 'history'} onClick={() => setTab('history')}>
+            <HistoryIcon className="h-3.5 w-3.5" />
+            {t.sidePanel.tabHistory}
+            {history.length > 0 && (
+              <span className="ml-0.5 rounded-full bg-white/20 px-1.5 text-[10px] font-semibold tabular-nums">
+                {history.length}
+              </span>
+            )}
+          </TabButton>
+        </nav>
+      </header>
+
+      {tab === 'compose' ? (
+        <div className="scrollbar-thin flex-1 space-y-3 overflow-y-auto p-3.5">
+          <section className="surface-card overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700/70">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {t.sidePanel.composeTitle}
+              </span>
+              <span className="text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                {draft.length}/{MAX_SELECTION_LENGTH}
+              </span>
+            </div>
+
+            <TextArea
+              rows={5}
+              value={draft}
+              maxLength={MAX_SELECTION_LENGTH}
+              placeholder={t.sidePanel.composePlaceholder}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                  event.preventDefault();
+                  void translate();
+                }
+              }}
+              className="rounded-none border-0 bg-transparent focus:ring-0 dark:bg-transparent"
             />
-          </div>
-        </div>
-      </div>
 
-      {/* Content */}
-      <div className="p-4">
-        {isLoading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="w-8 h-8 border-4 border-blue-200 rounded-full animate-spin border-t-blue-600"></div>
-          </div>
-        ) : filteredHistory.length === 0 ? (
-          <div className="text-center py-12">
-            <svg
-              className="w-12 h-12 mx-auto text-gray-300 dark:text-gray-600"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <p className="mt-4 text-gray-500 dark:text-gray-400">
-              {searchQuery ? t.sidePanel.noSearchResults : t.sidePanel.noHistory}
-            </p>
-            {!searchQuery && (
-              <p className="mt-1 text-sm text-gray-400 dark:text-gray-500">
-                {t.sidePanel.noHistoryHint}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredHistory.map((entry) => (
-              <div
-                key={entry.id}
-                className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden"
+            <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700/70 dark:bg-slate-800/40">
+              <Select
+                aria-label={t.popup.provider}
+                value={activeProvider}
+                onChange={(event) =>
+                  persistPreference('defaultProvider', event.target.value as ProviderType)
+                }
+                className="h-8 min-w-0 flex-1 py-0 text-xs"
               >
-                {/* Original text */}
-                <div className="px-3 py-2 bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700">
-                  <p className="text-sm text-gray-600 dark:text-gray-400 line-clamp-2">
-                    {entry.originalText}
-                  </p>
-                </div>
+                {PROVIDER_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {t.providers[id]}
+                  </option>
+                ))}
+              </Select>
 
-                {/* Translation */}
-                <div className="px-3 py-2">
-                  <p className="text-sm text-gray-900 dark:text-gray-100 line-clamp-3">
-                    {entry.translation}
-                  </p>
-                </div>
+              <Select
+                aria-label={t.popup.targetLanguage}
+                value={preferences.defaultTargetLang}
+                onChange={(event) => persistPreference('defaultTargetLang', event.target.value)}
+                className="h-8 w-28 shrink-0 py-0 text-xs"
+              >
+                {COMMON_LANGUAGES.map((language) => (
+                  <option key={language.code} value={language.code}>
+                    {t.languages[language.code] ?? language.name}
+                  </option>
+                ))}
+              </Select>
 
-                {/* Footer */}
-                <div className="px-3 py-2 bg-gray-50 dark:bg-gray-900/50 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                  <div className="flex items-center space-x-2 text-xs text-gray-400 dark:text-gray-500">
-                    <span className="capitalize">{entry.provider}</span>
-                    <span>·</span>
-                    <span>{formatDate(entry.timestamp)}</span>
-                  </div>
-                  <div className="flex items-center space-x-1">
-                    <button
-                      onClick={() => copyToClipboard(entry.translation)}
-                      className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors"
-                      title={t.sidePanel.copyTranslation}
-                    >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                      </svg>
-                    </button>
-                    <button
-                      onClick={() => deleteEntry(entry.id)}
-                      className="p-1.5 text-gray-400 hover:text-red-500 dark:hover:text-red-400 rounded transition-colors"
-                      title={t.common.delete}
-                    >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
+              <Button
+                variant="primary"
+                size="sm"
+                className="shrink-0"
+                onClick={translate}
+                disabled={!canTranslate}
+                loading={isTranslating}
+              >
+                {isTranslating ? t.popup.translating : t.sidePanel.composeAction}
+              </Button>
+            </div>
+          </section>
+
+          {composeError && (
+            <Callout
+              tone="danger"
+              icon={<AlertIcon className="h-4 w-4" />}
+              title={t.translationPopup.translationError}
+            >
+              {composeError}
+            </Callout>
+          )}
+
+          {latest ? (
+            <div>
+              <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {t.sidePanel.latest}
+              </p>
+              <HistoryCard
+                entry={latest}
+                copied={copiedId === latest.id}
+                onCopy={() => copyEntry(latest)}
+                onDelete={() => deleteEntry(latest.id)}
+                labels={{
+                  ...cardLabels,
+                  language: t.languages[latest.targetLang as keyof typeof t.languages]
+                }}
+              />
+            </div>
+          ) : (
+            !isTranslating && (
+              <p className="px-1 py-4 text-center text-xs text-slate-400 dark:text-slate-500">
+                {t.sidePanel.composeEmpty}
+              </p>
+            )
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="shrink-0 border-b border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="relative">
+              <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t.sidePanel.searchPlaceholder}
+                aria-label={t.sidePanel.searchPlaceholder}
+                className="field-control h-9 py-0 pl-9"
+              />
+            </div>
           </div>
-        )}
+
+          <div className="scrollbar-thin flex-1 overflow-y-auto p-3.5">
+            {isLoading ? (
+              <div className="flex justify-center py-12">
+                <span className="h-7 w-7 animate-spin rounded-full border-2 border-slate-200 border-t-brand-600 dark:border-slate-700 dark:border-t-brand-400" />
+              </div>
+            ) : filteredHistory.length === 0 ? (
+              <EmptyState
+                icon={<HistoryIcon className="h-6 w-6" />}
+                title={searchQuery ? t.sidePanel.noSearchResults : t.sidePanel.noHistory}
+                description={searchQuery ? undefined : t.sidePanel.noHistoryHint}
+                action={
+                  searchQuery ? (
+                    <Button size="sm" onClick={() => setSearchQuery('')}>
+                      {t.sidePanel.clearSearch}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <ul className="space-y-2.5">
+                {filteredHistory.map((entry) => (
+                  <li key={entry.id}>
+                    <HistoryCard
+                      entry={entry}
+                      copied={copiedId === entry.id}
+                      onCopy={() => copyEntry(entry)}
+                      onDelete={() => deleteEntry(entry.id)}
+                      labels={{
+                        ...cardLabels,
+                        language: t.languages[entry.targetLang as keyof typeof t.languages]
+                      }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {filteredHistory.length > 0 && (
+            <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-2 text-center dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                {formatMessage(
+                  filteredHistory.length === 1
+                    ? t.sidePanel.translationCount
+                    : t.sidePanel.translationsCount,
+                  { count: filteredHistory.length }
+                )}
+                {searchQuery &&
+                  ` ${formatMessage(t.sidePanel.matchingSearch, { query: searchQuery })}`}
+              </p>
+            </footer>
+          )}
+        </>
+      )}
+
+      <Modal
+        open={showClearConfirm}
+        onClose={() => setShowClearConfirm(false)}
+        title={t.sidePanel.clearConfirmTitle}
+        icon={<TrashIcon className="h-4 w-4" />}
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setShowClearConfirm(false)}>{t.common.cancel}</Button>
+            <Button variant="danger" onClick={clearHistory}>
+              {t.sidePanel.clearHistory}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          {formatMessage(t.sidePanel.clearConfirm, { count: history.length })}
+        </p>
+      </Modal>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+
+function TabButton({
+  active,
+  onClick,
+  children
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold transition',
+        active
+          ? 'border-white bg-white/15 text-white'
+          : 'border-transparent text-white/65 hover:bg-white/10 hover:text-white'
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function HistoryCard({
+  entry,
+  copied,
+  onCopy,
+  onDelete,
+  labels
+}: {
+  entry: HistoryEntry;
+  copied: boolean;
+  onCopy: () => void;
+  onDelete: () => void;
+  labels: {
+    original: string;
+    translation: string;
+    copy: string;
+    copied: string;
+    remove: string;
+    language?: string;
+    truncatedNotice: string;
+    dictionary: TranslationKeys['dictionary'];
+  };
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <article className="surface-card overflow-hidden">
+      <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700/70 dark:bg-slate-800/40">
+        <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          {labels.original}
+        </p>
+        <p
+          className={cn(
+            'break-anywhere whitespace-pre-wrap text-xs leading-relaxed text-slate-500 dark:text-slate-400',
+            !expanded && 'line-clamp-2'
+          )}
+        >
+          {entry.originalText}
+        </p>
       </div>
 
-      {/* Stats footer */}
-      {filteredHistory.length > 0 && (
-        <div className="fixed bottom-0 left-0 right-0 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 px-4 py-2">
-          <p className="text-xs text-center text-gray-400 dark:text-gray-500">
-            {formatMessage(
-              filteredHistory.length === 1 ? t.sidePanel.translationCount : t.sidePanel.translationsCount,
-              { count: filteredHistory.length }
-            )}
-            {searchQuery && ` ${formatMessage(t.sidePanel.matchingSearch, { query: searchQuery })}`}
-          </p>
+      {entry.dictionary ? (
+        <div className="px-3 py-2.5">
+          <DictionaryDetails entry={entry.dictionary} labels={labels.dictionary} />
         </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="block w-full px-3 py-2.5 text-left"
+        >
+          <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            {labels.translation}
+          </p>
+          <p
+            className={cn(
+              'break-anywhere whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-100',
+              !expanded && 'line-clamp-4'
+            )}
+          >
+            {entry.translation}
+          </p>
+        </button>
       )}
-    </div>
+
+      {entry.truncated && (
+        <p className="flex items-start gap-1.5 px-3 pb-2 text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
+          <AlertIcon className="mt-px h-3.5 w-3.5 shrink-0" />
+          {labels.truncatedNotice}
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-2.5 py-1.5 dark:border-slate-700/70">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Badge tone="neutral">{PROVIDERS[entry.provider]?.shortName ?? entry.provider}</Badge>
+          {labels.language && <Badge tone="brand">{labels.language}</Badge>}
+          <span className="shrink-0 text-[11px] text-slate-400 dark:text-slate-500">
+            {formatHistoryTimestamp(entry.timestamp)}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center">
+          <CopyButton
+            compact
+            copied={copied}
+            onCopy={onCopy}
+            labelCopy={labels.copy}
+            labelCopied={labels.copied}
+          />
+          <IconButton label={labels.remove} tone="danger" onClick={onDelete}>
+            <TrashIcon className="h-4 w-4" />
+          </IconButton>
+        </div>
+      </div>
+    </article>
   );
 }

@@ -55,6 +55,15 @@
     "page": "src/options/index.html",
     "open_in_tab": true
   },
+  "sidebar_action": {
+    "default_title": "Polyglot Web Translator",
+    "default_panel": "src/sidepanel/index.html",
+    "default_icon": {
+      "16": "icons/icons-dark-theme/icon16.png",
+      "32": "icons/icons-dark-theme/icon32.png"
+    },
+    "open_at_install": false
+  },
   "commands": {
     "translate-selection": {
       "suggested_key": {

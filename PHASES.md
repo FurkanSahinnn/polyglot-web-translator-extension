@@ -47,9 +47,7 @@ User experience improvements and additional features.
 - [x] Privacy policy & terms
 - [x] Side panel (Chrome only)
 - [x] Translation history
-
-### Remaining Tasks
-- [ ] Floating button trigger (optional enhancement)
+- [x] Floating button trigger (`src/content/FloatingButton.tsx`, toggle in Settings)
 
 ---
 
@@ -70,9 +68,9 @@ Final polish and store submissions.
 
 Ideas for future versions:
 
+- [x] Export translation history — shipped in the side panel (with search)
 - [ ] Batch translation (multiple paragraphs)
 - [ ] Custom translation prompts
-- [ ] Export translation history
 - [ ] Offline translation cache
 - [ ] Text-to-speech for translations
 - [ ] Translation comparison (multiple providers)
@@ -93,4 +91,4 @@ Ideas for future versions:
 
 ---
 
-> **Note**: For contributing to any of these features, please check the [Contributing Guide](README.md#contributing) and open an issue to discuss before starting work.
+> **Note**: For contributing to any of these features, please check the [Contributing Guide](docs/CONTRIBUTING.md) and open an issue to discuss before starting work. Release and store-submission steps for Phase 4 live in the [Runbook](docs/RUNBOOK.md).

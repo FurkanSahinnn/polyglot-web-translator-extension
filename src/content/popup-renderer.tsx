@@ -1,324 +1,488 @@
 /**
- * Popup Renderer
- * Handles rendering React components in Shadow DOM for content script isolation
+ * Mounts the translation card into a shadow root so page styles cannot reach
+ * it and its styles cannot reach the page.
+ *
+ * The stylesheet below is hand-written on purpose. The previous version pasted
+ * a subset of Tailwind utility classes in here, which silently rotted: several
+ * selectors (`.py-1\.5`, `.px-2\.5`, `.w-3\.5`, …) lost their escape when the
+ * template literal was parsed and became invalid CSS, so that spacing never
+ * applied. Semantic class names cannot drift the same way.
  */
 
 import ReactDOM from 'react-dom/client';
+import { runtime } from '@/shared/browser-api';
+import type { LanguageCode } from '@/shared/i18n';
+import type { DictionaryEntry, TranslationErrorCode } from '@/shared/types';
 import TranslationPopup from './TranslationPopup';
 
-// Global popup state
-let popupContainer: HTMLDivElement | null = null;
-let shadowRoot: ShadowRoot | null = null;
+const HOST_ID = 'polyglot-popup-root';
+
+let host: HTMLDivElement | null = null;
 let reactRoot: ReactDOM.Root | null = null;
 
-interface PopupState {
+export interface PopupState {
   originalText: string;
   translation?: string;
+  dictionary?: DictionaryEntry;
+  truncated?: boolean;
   isLoading: boolean;
   error?: string;
+  errorCode?: TranslationErrorCode;
   provider?: string;
   model?: string;
+  targetLang?: string;
   position: { x: number; y: number };
   theme?: 'light' | 'dark' | 'auto';
-  language?: 'en' | 'tr';
+  language?: LanguageCode;
+  onRetry?: () => void;
 }
 
-/**
- * Initialize popup container with Shadow DOM
- */
-function initializePopupContainer() {
-  if (popupContainer) return;
+const STYLES = `
+  :host { all: initial; }
 
-  // Create container
-  popupContainer = document.createElement('div');
-  popupContainer.id = 'ai-translator-popup-root';
-  
-  // Attach Shadow DOM for style isolation
-  shadowRoot = popupContainer.attachShadow({ mode: 'open' });
-  
-  // Add Tailwind CSS and custom styles to Shadow DOM
-  const style = document.createElement('style');
-  style.textContent = `
-    /* Tailwind CSS base */
-    *, ::before, ::after {
-      box-sizing: border-box;
-      border-width: 0;
-      border-style: solid;
-      border-color: #e5e7eb;
-    }
+  *, *::before, *::after { box-sizing: border-box; }
 
-    /* Tailwind utility classes - inline for Shadow DOM */
-    .bg-white { background-color: #fff; }
-    .bg-gray-50 { background-color: #f9fafb; }
-    .bg-gray-800 { background-color: #1f2937; }
-    .bg-gray-900 { background-color: #111827; }
-    .bg-red-50 { background-color: #fef2f2; }
-    .bg-blue-50 { background-color: #eff6ff; }
-    .bg-gray-800 { background-color: #1f2937; }
-    .bg-gradient-to-r { background-image: linear-gradient(to right, var(--tw-gradient-stops)); }
-    .bg-gradient-to-br { background-image: linear-gradient(to bottom right, var(--tw-gradient-stops)); }
-    .from-blue-600 { --tw-gradient-from: #2563eb; --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to, rgba(37, 99, 235, 0)); }
-    .to-purple-600 { --tw-gradient-to: #9333ea; }
-    .from-blue-50 { --tw-gradient-from: #eff6ff; --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to, rgba(239, 246, 255, 0)); }
-    .to-purple-50 { --tw-gradient-to: #faf5ff; }
-    
-    .text-white { color: #fff; }
-    .text-gray-300 { color: #d1d5db; }
-    .text-gray-400 { color: #9ca3af; }
-    .text-gray-500 { color: #6b7280; }
-    .text-gray-700 { color: #374151; }
-    .text-gray-900 { color: #111827; }
-    .text-red-600 { color: #dc2626; }
-    .text-red-700 { color: #b91c1c; }
-    .text-red-800 { color: #991b1b; }
-    .text-blue-600 { color: #2563eb; }
-    .text-green-600 { color: #16a34a; }
-    .text-green-400 { color: #4ade80; }
-    
-    .border { border-width: 1px; }
-    .border-t { border-top-width: 1px; }
-    .border-gray-200 { border-color: #e5e7eb; }
-    .border-gray-300 { border-color: #d1d5db; }
-    .border-gray-600 { border-color: #4b5563; }
-    .border-gray-700 { border-color: #374151; }
-    .border-red-200 { border-color: #fecaca; }
-    .border-red-800 { border-color: #991b1b; }
-    .border-blue-200 { border-color: #bfdbfe; }
-    .border-blue-800 { border-color: #1e40af; }
-    
-    .rounded-lg { border-radius: 0.5rem; }
-    .rounded-md { border-radius: 0.375rem; }
-    .rounded-full { border-radius: 9999px; }
-    
-    .shadow-2xl { box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25); }
-    
-    .p-1 { padding: 0.25rem; }
-    .p-3 { padding: 0.75rem; }
-    .p-4 { padding: 1rem; }
-    .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
-    .px-4 { padding-left: 1rem; padding-right: 1rem; }
-    .py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
-    .py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
-    .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
-    .py-3 { padding-top: 0.75rem; padding-bottom: 0.75rem; }
-    .py-8 { padding-top: 2rem; padding-bottom: 2rem; }
-    .px-2\.5 { padding-left: 0.625rem; padding-right: 0.625rem; }
-    .pt-0\.5 { padding-top: 0.125rem; }
-    .mr-1 { margin-right: 0.25rem; }
-    .mr-1\.5 { margin-right: 0.375rem; }
-    .mr-2 { margin-right: 0.5rem; }
-    .mt-0\.5 { margin-top: 0.125rem; }
-    .mt-1 { margin-top: 0.25rem; }
-    .mt-3 { margin-top: 0.75rem; }
-    .mb-1 { margin-bottom: 0.25rem; }
-    .mb-4 { margin-bottom: 1rem; }
-    
-    .flex { display: flex; }
-    .inline-flex { display: inline-flex; }
-    .items-center { align-items: center; }
-    .items-start { align-items: flex-start; }
-    .justify-center { justify-content: center; }
-    .justify-between { justify-content: space-between; }
-    .justify-end { justify-content: flex-end; }
-    .space-x-1 > * + * { margin-left: 0.25rem; }
-    .space-x-2 > * + * { margin-left: 0.5rem; }
-    
-    .w-3 { width: 0.75rem; }
-    .w-3\.5 { width: 0.875rem; }
-    .w-4 { width: 1rem; }
-    .w-5 { width: 1.25rem; }
-    .w-8 { width: 2rem; }
-    .w-12 { width: 3rem; }
-    .h-3 { height: 0.75rem; }
-    .h-3\.5 { height: 0.875rem; }
-    .h-4 { height: 1rem; }
-    .h-5 { height: 1.25rem; }
-    .h-8 { height: 2rem; }
-    .h-12 { height: 3rem; }
-    .max-h-\\[400px\\] { max-height: 400px; }
-    
-    .overflow-hidden { overflow: hidden; }
-    .overflow-y-auto { overflow-y: auto; }
-    
-    .font-semibold { font-weight: 600; }
-    .font-medium { font-weight: 500; }
-    .text-xs { font-size: 0.75rem; line-height: 1rem; }
-    .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
-    .leading-relaxed { line-height: 1.625; }
-    .uppercase { text-transform: uppercase; }
-    .capitalize { text-transform: capitalize; }
-    .tracking-wide { letter-spacing: 0.025em; }
-    .whitespace-pre-wrap { white-space: pre-wrap; }
-    .whitespace-nowrap { white-space: nowrap; }
-    
-    .cursor-pointer { cursor: pointer; }
-    .cursor-move { cursor: move; }
-    .select-none { user-select: none; }
-    .flex-shrink-0 { flex-shrink: 0; }
-    
-    .transition-colors { transition-property: background-color, border-color, color, fill, stroke; transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); transition-duration: 150ms; }
-    
-    .hover\\:bg-white\\/20:hover { background-color: rgba(255, 255, 255, 0.2); }
-    .hover\\:bg-white\\/10:hover { background-color: rgba(255, 255, 255, 0.1); }
-    .hover\\:bg-gray-100:hover { background-color: #f3f4f6; }
-    .hover\\:bg-gray-700:hover { background-color: #374151; }
-    .text-white\\/30 { color: rgba(255, 255, 255, 0.3); }
-    .text-white\\/70 { color: rgba(255, 255, 255, 0.7); }
-    .hover\\:text-white:hover { color: #fff; }
-    .hover\\:bg-white\\/20:hover { background-color: rgba(255, 255, 255, 0.2); }
-    .hover\\:bg-white\\/15:hover { background-color: rgba(255, 255, 255, 0.15); }
-    .transition-all { transition-property: all; transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); transition-duration: 150ms; }
-    
-    /* Close button styles */
-    .close-button {
-      background: transparent !important;
-      border: none !important;
-      box-shadow: none !important;
-      outline: none !important;
-      cursor: pointer;
-    }
-    .close-button:hover {
-      background: rgba(255, 255, 255, 0.15) !important;
-    }
-    .close-button:focus {
-      outline: none !important;
-      box-shadow: none !important;
-    }
-    .duration-200 { transition-duration: 200ms; }
-    .p-1\\.5 { padding: 0.375rem; }
-    
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-    
-    .animate-spin {
-      animation: spin 1s linear infinite;
-    }
-    
-    .animation-delay-150 {
-      animation-delay: 150ms;
-    }
-    
-    .relative { position: relative; }
-    .absolute { position: absolute; }
-    .inset-0 { top: 0; right: 0; bottom: 0; left: 0; }
-    
-    .border-4 { border-width: 4px; }
-    .border-transparent { border-color: transparent; }
-    .border-t-blue-600 { border-top-color: #2563eb; }
-    .border-t-purple-600 { border-top-color: #9333ea; }
-    .border-blue-200 { border-color: #bfdbfe; }
-    .border-blue-800 { border-color: #1e40af; }
-    
-    /* Dark mode support - class based */
-    .dark .dark\\:bg-gray-800 { background-color: #1f2937; }
-    .dark .dark\\:bg-gray-900\\/50 { background-color: rgba(17, 24, 39, 0.5); }
-    .dark .dark\\:bg-gray-900\\/20 { background-color: rgba(17, 24, 39, 0.2); }
-    .dark .dark\\:bg-blue-900\\/20 { background-color: rgba(30, 58, 138, 0.2); }
-    .dark .dark\\:bg-purple-900\\/20 { background-color: rgba(88, 28, 135, 0.2); }
-    .dark .dark\\:bg-red-900\\/20 { background-color: rgba(127, 29, 29, 0.2); }
-    .dark .dark\\:text-gray-100 { color: #f3f4f6; }
-    .dark .dark\\:text-gray-300 { color: #d1d5db; }
-    .dark .dark\\:text-gray-400 { color: #9ca3af; }
-    .dark .dark\\:text-gray-500 { color: #6b7280; }
-    .dark .dark\\:text-red-200 { color: #fecaca; }
-    .dark .dark\\:text-red-300 { color: #fca5a5; }
-    .dark .dark\\:text-red-400 { color: #f87171; }
-    .dark .dark\\:text-blue-200 { color: #bfdbfe; }
-    .dark .dark\\:text-green-400 { color: #4ade80; }
-    .dark .dark\\:border-gray-700 { border-color: #374151; }
-    .dark .dark\\:border-gray-600 { border-color: #4b5563; }
-    .dark .dark\\:border-red-800 { border-color: #991b1b; }
-    .dark .dark\\:border-blue-800 { border-color: #1e40af; }
-    .dark .dark\\:from-blue-900\\/20 { --tw-gradient-from: rgba(30, 58, 138, 0.2); }
-    .dark .dark\\:to-purple-900\\/20 { --tw-gradient-to: rgba(88, 28, 135, 0.2); }
-    .dark .dark\\:hover\\:bg-gray-700:hover { background-color: #374151; }
-    .dark .dark\\:border-t-blue-400 { border-top-color: #60a5fa; }
-    .dark .dark\\:border-t-purple-400 { border-top-color: #c084fc; }
-    
-    /* Custom animations */
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(-10px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-    
-    .ai-translator-popup {
-      animation: fadeIn 0.2s ease-out;
-    }
-  `;
-  
-  shadowRoot.appendChild(style);
-  
-  // Create React root container
-  const reactContainer = document.createElement('div');
-  shadowRoot.appendChild(reactContainer);
-  
-  // Create React root
-  reactRoot = ReactDOM.createRoot(reactContainer);
-  
-  // Append to body
-  document.body.appendChild(popupContainer);
-}
+  .pg-card {
+    /* Light theme tokens; the dark variant overrides them below. */
+    --pg-surface: #ffffff;
+    --pg-surface-sunken: #f8fafc;
+    --pg-border: #e2e8f0;
+    --pg-text: #0f172a;
+    --pg-text-muted: #64748b;
+    --pg-text-faint: #94a3b8;
+    --pg-brand: #4f46e5;
+    --pg-brand-soft: #eef2ff;
+    --pg-danger: #dc2626;
+    --pg-danger-soft: #fef2f2;
+    --pg-danger-border: #fecaca;
+    --pg-success: #059669;
+    --pg-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.12), 0 24px 48px -12px rgba(15, 23, 42, 0.28);
 
-/**
- * Show translation popup
- */
-export function showTranslationPopup(state: PopupState) {
-  console.log('showTranslationPopup called:', {
-    isLoading: state.isLoading,
-    hasTranslation: !!state.translation,
-    hasError: !!state.error,
-    position: state.position
-  });
+    position: fixed;
+    width: 400px;
+    max-width: calc(100vw - 24px);
+    z-index: 2147483647;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--pg-border);
+    border-radius: 14px;
+    background: var(--pg-surface);
+    box-shadow: var(--pg-shadow);
+    color: var(--pg-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                 "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: left;
+    direction: ltr;
+    animation: pg-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  }
 
-  initializePopupContainer();
+  .pg-theme-dark {
+    --pg-surface: #0f172a;
+    --pg-surface-sunken: #1e293b;
+    --pg-border: #334155;
+    --pg-text: #f1f5f9;
+    --pg-text-muted: #94a3b8;
+    --pg-text-faint: #64748b;
+    --pg-brand: #818cf8;
+    --pg-brand-soft: rgba(99, 102, 241, 0.14);
+    --pg-danger: #f87171;
+    --pg-danger-soft: rgba(127, 29, 29, 0.22);
+    --pg-danger-border: rgba(248, 113, 113, 0.35);
+    --pg-success: #34d399;
+    --pg-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 24px 48px -12px rgba(0, 0, 0, 0.6);
+  }
 
-  if (reactRoot) {
-    console.log('Rendering popup with React...');
-    reactRoot.render(
-      <TranslationPopup
-        originalText={state.originalText}
-        translation={state.translation}
-        isLoading={state.isLoading}
-        error={state.error}
-        provider={state.provider}
-        model={state.model}
-        position={state.position}
-        theme={state.theme}
-        language={state.language}
-        onClose={hideTranslationPopup}
-      />
+  @keyframes pg-in {
+    from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* ---------------------------------------------------------------- header */
+
+  .pg-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 10px 10px 14px;
+    background: linear-gradient(135deg, #4f46e5 0%, #9333ea 100%);
+    color: #ffffff;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .pg-header:active { cursor: grabbing; }
+
+  .pg-header-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  .pg-logo { width: 17px; height: 17px; display: block; }
+
+  .pg-header-actions { display: flex; align-items: center; gap: 6px; }
+
+  .pg-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 21px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .pg-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.85);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .pg-icon-button:hover { background: rgba(255, 255, 255, 0.18); color: #ffffff; }
+  .pg-icon-button:focus-visible { outline: 2px solid #ffffff; outline-offset: 1px; }
+  .pg-icon-button svg { width: 15px; height: 15px; display: block; }
+
+  /* ------------------------------------------------------------------ body */
+
+  .pg-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+    max-height: 420px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .pg-body::-webkit-scrollbar { width: 8px; }
+  .pg-body::-webkit-scrollbar-thumb {
+    background: var(--pg-border);
+    border-radius: 999px;
+  }
+
+  .pg-eyebrow {
+    display: block;
+    margin-bottom: 5px;
+    color: var(--pg-text-faint);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+
+  .pg-source {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--pg-surface-sunken);
+    border: 1px solid var(--pg-border);
+  }
+
+  .pg-source-text {
+    margin: 0;
+    color: var(--pg-text-muted);
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .pg-link {
+    margin-top: 6px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--pg-brand);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .pg-link:hover { text-decoration: underline; }
+
+  .pg-result-text {
+    margin: 0;
+    color: var(--pg-text);
+    font-size: 15px;
+    line-height: 1.62;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
+  /* ------------------------------------------------------------ dictionary */
+
+  .pg-dict { display: grid; gap: 7px; margin: 0; }
+
+  .pg-dict-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .pg-dict-term {
+    display: inline-flex;
+    align-items: baseline;
+    flex: 0 0 auto;
+    gap: 6px;
+    margin: 0;
+    font-weight: 600;
+    color: var(--pg-text);
+  }
+
+  .pg-dict-term svg {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 auto;
+    transform: translateY(2px);
+    color: var(--pg-text-faint);
+  }
+
+  .pg-dict-value {
+    min-width: 0;
+    margin: 0;
+    color: var(--pg-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .pg-dict-strong { color: var(--pg-text); font-weight: 500; }
+
+  .pg-dict-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+  }
+
+  .pg-truncated {
+    margin: 10px 0 0;
+    padding-top: 8px;
+    border-top: 1px dashed var(--pg-border);
+    color: #b45309;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+
+  .pg-theme-dark .pg-truncated { color: #fbbf24; }
+
+  /* --------------------------------------------------------------- loading */
+
+  .pg-loading { display: flex; flex-direction: column; gap: 9px; padding: 4px 0 2px; }
+
+  .pg-skeleton {
+    display: block;
+    height: 11px;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      var(--pg-surface-sunken) 0%,
+      var(--pg-border) 50%,
+      var(--pg-surface-sunken) 100%
     );
-    console.log('React render complete');
-  } else {
-    console.error('reactRoot is null! Cannot render popup');
+    background-size: 200% 100%;
+    animation: pg-shimmer 1.3s ease-in-out infinite;
   }
+
+  .pg-skeleton-lg { width: 100%; }
+  .pg-skeleton-md { width: 84%; }
+  .pg-skeleton-sm { width: 56%; }
+
+  .pg-loading-label {
+    margin-top: 2px;
+    color: var(--pg-text-faint);
+    font-size: 12px;
+  }
+
+  @keyframes pg-shimmer {
+    0%   { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  /* ----------------------------------------------------------------- error */
+
+  .pg-error {
+    display: flex;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--pg-danger-border);
+    border-radius: 10px;
+    background: var(--pg-danger-soft);
+  }
+
+  .pg-error-icon { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 1px; color: var(--pg-danger); }
+  .pg-error-body { min-width: 0; }
+
+  .pg-error-title {
+    margin: 0;
+    color: var(--pg-danger);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .pg-error-message {
+    margin: 4px 0 0;
+    color: var(--pg-text-muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .pg-error-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+  /* ---------------------------------------------------------------- footer */
+
+  .pg-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--pg-border);
+    background: var(--pg-surface-sunken);
+  }
+
+  .pg-meta {
+    min-width: 0;
+    color: var(--pg-text-faint);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Only the provider name is title-cased — model ids are literal. */
+  .pg-meta-provider { text-transform: capitalize; }
+
+  /* --------------------------------------------------------------- buttons */
+
+  .pg-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--pg-border);
+    border-radius: 8px;
+    background: var(--pg-surface);
+    color: var(--pg-text);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .pg-button:hover { background: var(--pg-brand-soft); border-color: var(--pg-brand); }
+  .pg-button:focus-visible { outline: 2px solid var(--pg-brand); outline-offset: 1px; }
+  .pg-button svg { width: 13px; height: 13px; display: block; }
+
+  .pg-button-primary {
+    border-color: transparent;
+    background: var(--pg-brand);
+    color: #ffffff;
+  }
+
+  .pg-button-primary:hover { filter: brightness(1.08); background: var(--pg-brand); }
+
+  .pg-button-success { color: var(--pg-success); border-color: var(--pg-success); }
+  .pg-button-success:hover { background: var(--pg-surface); border-color: var(--pg-success); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pg-card, .pg-skeleton { animation: none; }
+  }
+`;
+
+function ensureMounted(): void {
+  if (host) return;
+
+  host = document.createElement('div');
+  host.id = HOST_ID;
+  // Keep the host out of the page's layout entirely.
+  host.setAttribute(
+    'style',
+    'all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647;'
+  );
+
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  const style = document.createElement('style');
+  style.textContent = STYLES;
+  shadow.appendChild(style);
+
+  const mountPoint = document.createElement('div');
+  shadow.appendChild(mountPoint);
+
+  reactRoot = ReactDOM.createRoot(mountPoint);
+  document.body.appendChild(host);
 }
 
-/**
- * Hide translation popup
- */
-export function hideTranslationPopup() {
-  console.log('hideTranslationPopup called');
-  console.trace('Stack trace for hide:');
-
-  if (reactRoot) {
-    reactRoot.unmount();
-    reactRoot = null;
-  }
-
-  if (popupContainer && popupContainer.parentNode) {
-    popupContainer.parentNode.removeChild(popupContainer);
-  }
-
-  popupContainer = null;
-  shadowRoot = null;
+function openSettings(): void {
+  runtime.broadcast({ type: 'OPEN_OPTIONS_PAGE', payload: {} });
+  hideTranslationPopup();
 }
 
-/**
- * Check if popup is currently shown
- */
+export function showTranslationPopup(state: PopupState): void {
+  ensureMounted();
+  if (!reactRoot) return;
+
+  reactRoot.render(
+    <TranslationPopup
+      originalText={state.originalText}
+      translation={state.translation}
+      dictionary={state.dictionary}
+      truncated={state.truncated}
+      isLoading={state.isLoading}
+      error={state.error}
+      errorCode={state.errorCode}
+      provider={state.provider}
+      model={state.model}
+      targetLang={state.targetLang}
+      position={state.position}
+      theme={state.theme}
+      language={state.language}
+      onClose={hideTranslationPopup}
+      onRetry={state.onRetry}
+      onOpenSettings={openSettings}
+    />
+  );
+}
+
+export function hideTranslationPopup(): void {
+  const rootToUnmount = reactRoot;
+  const hostToRemove = host;
+
+  reactRoot = null;
+  host = null;
+
+  // React refuses to unmount a root synchronously from inside its own event
+  // handler, which is exactly what the close button does — defer by a task.
+  setTimeout(() => {
+    rootToUnmount?.unmount();
+    hostToRemove?.remove();
+  }, 0);
+}
+
 export function isPopupShown(): boolean {
-  return popupContainer !== null && document.body.contains(popupContainer);
+  return host !== null && document.body.contains(host);
 }
-

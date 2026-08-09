@@ -2,17 +2,120 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Base styles */
+/* ==========================================================================
+   Design tokens
+   Every colour is defined on bare :root first, then overridden under .dark,
+   so nothing depends on a media query alone.
+   ========================================================================== */
 @layer base {
+  :root {
+    color-scheme: light;
+
+    --surface-page: 248 250 252;   /* slate-50  */
+    --surface-card: 255 255 255;   /* white     */
+    --surface-sunken: 241 245 249; /* slate-100 */
+    --border-subtle: 226 232 240;  /* slate-200 */
+    --text-strong: 15 23 42;       /* slate-900 */
+    --text-muted: 100 116 139;     /* slate-500 */
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    --surface-page: 2 6 23;        /* slate-950 */
+    --surface-card: 15 23 42;      /* slate-900 */
+    --surface-sunken: 30 41 59;    /* slate-800 */
+    --border-subtle: 51 65 85;     /* slate-700 */
+    --text-strong: 241 245 249;    /* slate-100 */
+    --text-muted: 148 163 184;     /* slate-400 */
+  }
+
+  html,
   body {
     @apply antialiased;
+    background-color: rgb(var(--surface-page));
+    color: rgb(var(--text-strong));
+  }
+
+  body {
+    @apply font-sans;
+    margin: 0;
+  }
+
+  /* One consistent focus ring everywhere instead of per-component rings. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-500 ring-offset-2;
+    --tw-ring-offset-color: rgb(var(--surface-page));
+  }
+
+  /* Native controls should follow the active theme (dropdown lists, date
+     pickers, the checkbox tick) — without this, dark mode selects render
+     white popups on Windows. */
+  select,
+  input,
+  textarea,
+  button {
+    font: inherit;
+    color-scheme: inherit;
   }
 }
 
-/* Custom scrollbar */
+/* ==========================================================================
+   Components
+   ========================================================================== */
+@layer components {
+  .surface-card {
+    @apply rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-700/70 dark:bg-slate-900;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300;
+  }
+
+  .field-hint {
+    @apply mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400;
+  }
+
+  /* Shared shape for <input> / <select> / <textarea>. */
+  .field-control {
+    @apply block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900
+           placeholder:text-slate-400 transition-colors
+           hover:border-slate-400
+           focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:ring-offset-0
+           disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400
+           dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500
+           dark:hover:border-slate-600 dark:focus:border-brand-400
+           dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500;
+  }
+
+  .field-control-invalid {
+    @apply border-red-500 focus:border-red-500 focus:ring-red-500/30 dark:border-red-500;
+  }
+
+  /* Native select needs room for the chevron we draw ourselves. */
+  .field-select {
+    @apply field-control cursor-pointer appearance-none bg-no-repeat pr-9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20' stroke='%2394a3b8' stroke-width='1.75'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
+    background-position: right 0.6rem center;
+    background-size: 1.15rem 1.15rem;
+  }
+
+  .brand-gradient {
+    @apply bg-gradient-to-r from-brand-600 to-accent-600;
+  }
+}
+
+/* ==========================================================================
+   Utilities
+   ========================================================================== */
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;
+    scrollbar-color: rgb(203 213 225) transparent;
+  }
+
+  .dark .scrollbar-thin {
+    scrollbar-color: rgb(71 85 105) transparent;
   }
 
   .scrollbar-thin::-webkit-scrollbar {
@@ -21,47 +124,30 @@
   }
 
   .scrollbar-thin::-webkit-scrollbar-track {
-    @apply bg-gray-100 dark:bg-gray-800;
+    background: transparent;
   }
 
   .scrollbar-thin::-webkit-scrollbar-thumb {
-    @apply bg-gray-300 dark:bg-gray-600 rounded;
+    @apply rounded-full bg-slate-300 dark:bg-slate-600;
   }
 
   .scrollbar-thin::-webkit-scrollbar-thumb:hover {
-    @apply bg-gray-400 dark:bg-gray-500;
+    @apply bg-slate-400 dark:bg-slate-500;
+  }
+
+  /* Long unbroken strings (URLs, CJK) must not widen the layout. */
+  .break-anywhere {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 }
 
-/* Animation utilities */
-@layer utilities {
-  .animate-in {
-    animation: slideIn 0.2s ease-out;
-  }
-
-  .animate-out {
-    animation: slideOut 0.2s ease-in;
-  }
-
-  @keyframes slideIn {
-    from {
-      opacity: 0;
-      transform: translateY(-10px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  @keyframes slideOut {
-    from {
-      opacity: 1;
-      transform: translateY(0);
-    }
-    to {
-      opacity: 0;
-      transform: translateY(-10px);
-    }
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
