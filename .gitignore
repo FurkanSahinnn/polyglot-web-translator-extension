@@ -74,6 +74,9 @@ SECURITY_AUDIT*.md
 .cursor/
 .copilot/
 .reports/
+# Generated codemaps and internal notes; they go stale against the source and
+# are regenerated on demand rather than reviewed.
+docs/
 
 # ======================
 # Environment & secrets (should never be committed)
