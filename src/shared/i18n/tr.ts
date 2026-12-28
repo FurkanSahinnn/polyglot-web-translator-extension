@@ -29,6 +29,13 @@ export const tr: TranslationKeys = {
     translateSelection: 'Polyglot ile çevir',
   },
 
+  // System notifications raised by the background worker
+  notifications: {
+    pageBlockedTitle: 'Bu sayfa çevrilemiyor',
+    pageBlockedMessage:
+      'Tarayıcılar burada eklentilerin çalışmasına izin vermez. Metni Polyglot penceresine yapıştırarak çevirebilirsin.',
+  },
+
   // Toolbar popup
   popup: {
     title: 'Polyglot',
@@ -245,6 +252,16 @@ export const tr: TranslationKeys = {
     retry: 'Tekrar dene',
     showMore: 'Tam metni göster',
     showLess: 'Daha az göster',
+    translateSelection: 'Seçimi çevir',
+    elapsed: '{seconds} sn',
+    copyFailed: 'Kopyalanamadı',
+    details: 'Ayrıntılar',
+    openSettings: 'Ayarları aç',
+    reloadPage: 'Sayfayı yenile',
+    staleTitle: 'Polyglot güncellendi',
+    staleHint: 'Burada çeviriye devam etmek için sayfayı yenile.',
+    nothingSelected: 'Önce bir metin seç, sonra tekrar dene.',
+    selectionInFrame: 'Kısayol, sayfaya gömülü çerçevelerdeki metni okuyamıyor. Metne sağ tıklamayı dene.',
   },
 
   // Dictionary card shown for single-word lookups

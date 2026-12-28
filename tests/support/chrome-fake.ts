@@ -5,7 +5,8 @@
  */
 import { vi } from 'vitest';
 
-type Listener = (...args: never[]) => unknown;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Listener = (...args: any[]) => unknown;
 
 export class FakeEvent<T extends Listener = Listener> {
   readonly listeners = new Set<T>();
@@ -13,7 +14,7 @@ export class FakeEvent<T extends Listener = Listener> {
   removeListener = (listener: T) => void this.listeners.delete(listener);
   hasListener = (listener: T) => this.listeners.has(listener);
   emit(...args: unknown[]) {
-    return [...this.listeners].map((listener) => (listener as (...a: unknown[]) => unknown)(...args));
+    return [...this.listeners].map((listener) => listener(...args));
   }
 }
 

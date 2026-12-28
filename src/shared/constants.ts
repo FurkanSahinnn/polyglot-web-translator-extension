@@ -182,7 +182,9 @@ export const STORAGE_KEYS = {
   HISTORY: 'history',
   DYNAMIC_MODELS: 'dynamicModels',
   PROVIDER_CHECKS: 'providerChecks',
-  LOCAL_STATUS: 'localStatus'
+  LOCAL_STATUS: 'localStatus',
+  /** Set just before the extension reloads itself during local setup. */
+  RESUME_LOCAL_SETUP: 'resumeLocalSetup'
 } as const;
 
 /**

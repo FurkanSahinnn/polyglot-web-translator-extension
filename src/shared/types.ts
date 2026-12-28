@@ -370,6 +370,17 @@ export interface ShowTranslationUiPayload {
  */
 export interface TranslationBroadcastPayload {
   entry: HistoryEntry;
+  /**
+   * The window it was requested in. Broadcasts reach every window, so a page
+   * must ignore those of others; an incognito one would otherwise show up in a
+   * normal window's side panel.
+   */
+  windowId?: number;
+}
+
+/** Content scripts always get their own window; pages have to name one. */
+export interface OpenSidePanelPayload {
+  windowId?: number;
 }
 
 /**

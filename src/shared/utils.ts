@@ -10,14 +10,6 @@ export function generateId(): string {
 }
 
 /**
- * Truncate text to specified length.
- */
-export function truncateText(text: string, maxLength: number): string {
-  if (text.length <= maxLength) return text;
-  return `${text.substring(0, maxLength).trimEnd()}…`;
-}
-
-/**
  * Copy text to clipboard. Returns false instead of throwing so callers can show
  * a "copy failed" state rather than crashing a render.
  */
@@ -52,19 +44,4 @@ export function formatHistoryTimestamp(timestamp: number, locale?: string): stri
     });
   }
   return date.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
-}
-
-/**
- * Debounce a function call.
- */
-export function debounce<Args extends unknown[]>(
-  func: (...args: Args) => void,
-  wait: number
-): (...args: Args) => void {
-  let timeout: ReturnType<typeof setTimeout> | null = null;
-
-  return (...args: Args) => {
-    if (timeout) clearTimeout(timeout);
-    timeout = setTimeout(() => func(...args), wait);
-  };
 }

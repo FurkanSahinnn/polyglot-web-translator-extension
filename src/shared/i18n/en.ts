@@ -27,6 +27,13 @@ export const en = {
     translateSelection: 'Translate with Polyglot',
   },
 
+  // System notifications raised by the background worker
+  notifications: {
+    pageBlockedTitle: 'This page can’t be translated',
+    pageBlockedMessage:
+      'Browsers don’t let extensions run here. Open the Polyglot popup and paste the text instead.',
+  },
+
   // Toolbar popup
   popup: {
     title: 'Polyglot',
@@ -239,6 +246,16 @@ export const en = {
     retry: 'Try again',
     showMore: 'Show full text',
     showLess: 'Show less',
+    translateSelection: 'Translate selection',
+    elapsed: '{seconds} s',
+    copyFailed: 'Couldn’t copy',
+    details: 'Details',
+    openSettings: 'Open settings',
+    reloadPage: 'Reload page',
+    staleTitle: 'Polyglot was updated',
+    staleHint: 'Reload this page to keep translating here.',
+    nothingSelected: 'Select some text first, then try again.',
+    selectionInFrame: 'The shortcut can’t read text inside an embedded frame. Right-click it instead.',
   },
 
   // Dictionary card shown for single-word lookups

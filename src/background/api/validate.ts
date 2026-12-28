@@ -1,64 +1,70 @@
 /**
- * API key validation.
+ * API key checks.
  *
- * Each provider is checked against a read-only endpoint rather than by sending
- * a real completion. That matters for two reasons: the check costs the user
- * nothing, and it does not need a model id — previously a saved key with no
- * model selected produced a "model required" API error that was reported to the
- * user as an invalid key.
+ * Each one is a read-only request, so it costs nothing and needs no model. Only a
+ * failure coded `auth` says anything about the key; being offline or rate limited
+ * must not be shown as a rejected key.
  */
 
-import type { ValidationResult } from '@/shared/types';
-import { errorMessage } from '@/shared/logger';
-import { fetchWithTimeout, readApiError } from './shared';
-import { OPENROUTER_HEADERS } from './openrouter-headers';
+import type { ApiProviderType, ValidationResult } from '@/shared/types';
+import { toFailure } from '../failure';
+import { CLAUDE_HEADERS } from './claude';
+import { getOk } from './http';
+import { OPENROUTER_HEADERS } from './openrouter';
 
-// A key check is a single small GET; anything slower than this is a stall the
-// user should hear about rather than watch a spinner for.
-const VALIDATE_TIMEOUT_MS = 12000;
+/** One small GET; anything slower is a stall worth reporting. */
+const VALIDATE_TIMEOUT_MS = 12_000;
 
-async function probe(
-  provider: string,
-  url: string,
-  headers: Record<string, string>
+const CHECKS: Record<
+  ApiProviderType,
+  { label: string; url: string; headers: (apiKey: string) => Record<string, string> }
+> = {
+  gemini: {
+    label: 'Gemini',
+    url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+    headers: (apiKey) => ({ 'x-goog-api-key': apiKey })
+  },
+  openai: {
+    label: 'OpenAI',
+    url: 'https://api.openai.com/v1/models',
+    headers: (apiKey) => ({ Authorization: `Bearer ${apiKey}` })
+  },
+  claude: {
+    label: 'Claude',
+    url: 'https://api.anthropic.com/v1/models?limit=1',
+    headers: (apiKey) => ({ 'x-api-key': apiKey, ...CLAUDE_HEADERS })
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    // Describes the key it is called with; the model list would accept any key.
+    url: 'https://openrouter.ai/api/v1/key',
+    headers: (apiKey) => ({ Authorization: `Bearer ${apiKey}`, ...OPENROUTER_HEADERS })
+  }
+};
+
+/**
+ * Keys are plain printable ASCII. Anything else is a paste accident, and `fetch`
+ * would refuse the header with the same TypeError it uses for being offline.
+ */
+export function isWellFormedKey(apiKey: string): boolean {
+  return /^[\x21-\x7e]{16,400}$/.test(apiKey);
+}
+
+export async function validateApiKey(
+  provider: ApiProviderType,
+  apiKey: string
 ): Promise<ValidationResult> {
+  if (!apiKey) return { valid: false, errorCode: 'no-api-key', error: 'No key was given.' };
+  if (!isWellFormedKey(apiKey)) {
+    return { valid: false, errorCode: 'auth', error: 'This does not look like an API key.' };
+  }
+
+  const check = CHECKS[provider];
   try {
-    const response = await fetchWithTimeout(url, { method: 'GET', headers }, VALIDATE_TIMEOUT_MS);
-
-    if (!response.ok) {
-      return { valid: false, error: await readApiError(response, provider) };
-    }
-
+    await getOk(check.label, check.url, check.headers(apiKey), VALIDATE_TIMEOUT_MS);
     return { valid: true };
   } catch (error) {
-    return { valid: false, error: errorMessage(error, 'Network error') };
+    const failure = toFailure(error);
+    return { valid: false, errorCode: failure.code, error: failure.message };
   }
-}
-
-export function validateGeminiKey(apiKey: string): Promise<ValidationResult> {
-  return probe('Gemini', 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
-    'x-goog-api-key': apiKey
-  });
-}
-
-export function validateOpenAIKey(apiKey: string): Promise<ValidationResult> {
-  return probe('OpenAI', 'https://api.openai.com/v1/models', {
-    Authorization: `Bearer ${apiKey}`
-  });
-}
-
-export function validateClaudeKey(apiKey: string): Promise<ValidationResult> {
-  return probe('Claude', 'https://api.anthropic.com/v1/models?limit=1', {
-    'x-api-key': apiKey,
-    'anthropic-version': '2023-06-01',
-    'anthropic-dangerous-direct-browser-access': 'true'
-  });
-}
-
-export function validateOpenRouterKey(apiKey: string): Promise<ValidationResult> {
-  // /key echoes the credit limits for the supplied key and 401s on a bad one.
-  return probe('OpenRouter', 'https://openrouter.ai/api/v1/key', {
-    Authorization: `Bearer ${apiKey}`,
-    ...OPENROUTER_HEADERS
-  });
 }

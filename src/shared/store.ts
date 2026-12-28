@@ -173,6 +173,18 @@ export function writeLocalStatus(snapshot: LocalStatusSnapshot): Promise<LocalSt
   return updateKey<LocalStatusSnapshot>(STORAGE_KEYS.LOCAL_STATUS, () => snapshot);
 }
 
+/** Remember, across a reload of the extension, that local setup was under way. */
+export function markLocalSetupPending(): Promise<boolean> {
+  return updateKey<boolean>(STORAGE_KEYS.RESUME_LOCAL_SETUP, () => true);
+}
+
+/** Whether it was; asking also clears the mark. */
+export async function takeLocalSetupPending(): Promise<boolean> {
+  const pending = (await readKey<boolean>(STORAGE_KEYS.RESUME_LOCAL_SETUP)) ?? false;
+  if (pending) await updateKey<boolean>(STORAGE_KEYS.RESUME_LOCAL_SETUP, () => false);
+  return pending;
+}
+
 /* -------------------------------------------------------------------------- */
 /* History                                                                     */
 /* -------------------------------------------------------------------------- */
