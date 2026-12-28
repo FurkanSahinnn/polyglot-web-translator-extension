@@ -1,10 +1,9 @@
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 
-// Config for content script only
+// Config for the content script only. No React here: this bundle runs in every
+// page the user opens, so the card is plain DOM.
 export default defineConfig({
-  plugins: [react()],
   resolve: {
     alias: {
       '@': resolve(__dirname, './src')
@@ -25,4 +24,3 @@ export default defineConfig({
     }
   }
 });
-
