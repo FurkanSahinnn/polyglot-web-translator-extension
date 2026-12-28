@@ -31,14 +31,6 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
   );
 }
 
-export function TranslateIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 0 1 6.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
-    </Svg>
-  );
-}
-
 export function SettingsIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -206,15 +198,6 @@ export function ArrowRightIcon(props: IconProps) {
   );
 }
 
-export function SparkleIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5 10.2 12.7 4.5 10.8 10.2 9 12 3.5Z" />
-      <path d="M18.5 3v3M20 4.5h-3" />
-    </Svg>
-  );
-}
-
 export function EyeIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -229,52 +212,6 @@ export function EyeOffIcon(props: IconProps) {
     <Svg {...props}>
       <path d="M9.9 5.7A9.9 9.9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.2 4M6.4 7.6A16.9 16.9 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1" />
       <path d="M10 10a2.8 2.8 0 0 0 4 4M3 3l18 18" />
-    </Svg>
-  );
-}
-
-export function BookIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 7.2C10.6 5.7 8.6 5 6 5H3v12h3.5c2.3 0 4.2.6 5.5 1.8" />
-      <path d="M12 7.2C13.4 5.7 15.4 5 18 5h3v12h-3.5c-2.3 0-4.2.6-5.5 1.8" />
-      <path d="M12 7.2v11.6" />
-    </Svg>
-  );
-}
-
-export function SoundIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M4 9.5h3L11.5 6v12L7 14.5H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" />
-      <path d="M15 9.5a3.6 3.6 0 0 1 0 5M17.8 7a7.2 7.2 0 0 1 0 10" />
-    </Svg>
-  );
-}
-
-export function TagIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3.5 11.6V4.5a1 1 0 0 1 1-1h7.1a2 2 0 0 1 1.4.6l7 7a2 2 0 0 1 0 2.8l-6.1 6.1a2 2 0 0 1-2.8 0l-7-7a2 2 0 0 1-.6-1.4Z" />
-      <path d="M7.5 7.5v.01" />
-    </Svg>
-  );
-}
-
-export function SynonymIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M4 8h13M13 4l4 4-4 4" />
-      <path d="M20 16H7m4 4-4-4 4-4" />
-    </Svg>
-  );
-}
-
-export function AntonymIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3 12h6M9 8l-4 4 4 4" />
-      <path d="M21 12h-6m0-4 4 4-4 4" />
     </Svg>
   );
 }

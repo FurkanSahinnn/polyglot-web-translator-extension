@@ -188,11 +188,17 @@ export const STORAGE_KEYS = {
 } as const;
 
 /**
- * Sentence used to prove a key/model pair actually translates.
- * Deliberately punctuated so it takes the prose path rather than the
- * dictionary path, and short enough that the probe costs a few tokens.
+ * Sentence used to prove that a provider and model actually translate.
+ *
+ * It must not already be in the target language: a sentence that comes back
+ * unchanged proves nothing. Punctuated so it takes the prose path rather than
+ * the dictionary path, and short enough to cost a few tokens.
  */
-export const MODEL_PROBE_TEXT = 'Hello, how are you today?';
+export function modelProbe(targetLang: string): { text: string; lang: 'en' | 'fr' } {
+  return targetLang === 'en'
+    ? { text: 'Bonjour, comment allez-vous aujourd’hui ?', lang: 'fr' }
+    : { text: 'Hello, how are you today?', lang: 'en' };
+}
 
 /**
  * Maximum history entries to store

@@ -16,13 +16,6 @@ export function isFresh(check: ProviderCheck | undefined): boolean {
   return check?.checkedAt !== undefined && Date.now() - check.checkedAt < CHECK_TTL_MS;
 }
 
-/**
- * The language the test sentence is translated into. It is English itself, so for
- * someone who reads English it goes into another language: a sentence that comes
- * back unchanged proves nothing.
- */
-export const sampleLanguage = (targetLang: string) => (targetLang === 'en' ? 'es' : targetLang);
-
 export type ModelVerdict = { ok: true; sample?: string } | { ok: false; problem: Problem };
 
 /** Never rejects. */
@@ -35,7 +28,7 @@ export async function checkModel(
     const { defaultTargetLang } = await readPreferences();
     const result = await runtime.sendMessage<ModelCheckResult | undefined>({
       type: 'VALIDATE_MODEL',
-      payload: { provider, model, apiKey, targetLang: sampleLanguage(defaultTargetLang) }
+      payload: { provider, model, apiKey, targetLang: defaultTargetLang }
     });
     if (result?.ok) return { ok: true, sample: result.sample };
     return {

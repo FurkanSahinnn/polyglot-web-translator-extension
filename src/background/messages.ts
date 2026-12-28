@@ -4,9 +4,9 @@ import {
   API_PROVIDER_IDS,
   DEFAULT_PREFERENCES,
   LOCAL_PROVIDER_IDS,
-  MODEL_PROBE_TEXT,
   isLocalProvider,
-  isProviderType
+  isProviderType,
+  modelProbe
 } from '@/shared/constants';
 import { errorMessage, reportError } from '@/shared/logger';
 import type {
@@ -111,13 +111,14 @@ async function checkModel(request: ValidateModelPayload): Promise<ModelCheckResu
   }
 
   const local = isLocalProvider(provider);
+  const targetLang = request.targetLang || DEFAULT_PREFERENCES.defaultTargetLang;
   try {
     const output = await runTranslation({
       provider,
       model: request.model?.trim() ?? '',
       apiKey: request.apiKey?.trim(),
-      text: MODEL_PROBE_TEXT,
-      targetLang: request.targetLang || DEFAULT_PREFERENCES.defaultTargetLang,
+      text: modelProbe(targetLang).text,
+      targetLang,
       signal: new AbortController().signal
     });
     if (local) await noteLocalOutcome(provider);

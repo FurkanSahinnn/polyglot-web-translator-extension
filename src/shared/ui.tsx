@@ -22,18 +22,12 @@ import {
 } from 'react';
 import { cn } from './cn';
 import {
-  AntonymIcon,
-  BookIcon,
   CheckIcon,
   CloseIcon,
   CopyIcon,
-  SoundIcon,
-  SpinnerIcon,
-  SynonymIcon,
-  TagIcon
+  SpinnerIcon
 } from './icons';
-import { getTranslations, type LanguageCode, type TranslationKeys } from './i18n';
-import type { DictionaryEntry } from './types';
+import { getTranslations, type LanguageCode } from './i18n';
 import { useCopy } from './useCopy';
 
 /* -------------------------------------------------------------------------- */
@@ -552,107 +546,6 @@ export function EmptyState({
   );
 }
 
-/** Three-dot loading indicator used while a translation is in flight. */
-export function LoadingDots({ className }: { className?: string }) {
-  return (
-    <span className={cn('inline-flex items-center gap-1', className)} role="status" aria-live="polite">
-      {[0, 1, 2].map((index) => (
-        <span
-          key={index}
-          className="h-1.5 w-1.5 animate-bounce rounded-full bg-current"
-          style={{ animationDelay: `${index * 120}ms`, animationDuration: '900ms' }}
-        />
-      ))}
-    </span>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Dictionary                                                                  */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Dictionary view for a looked-up word: meanings plus whatever extra detail the
- * model was confident about. Every row below "meaning" is conditional, because
- * the model is told to omit fields rather than invent them — an empty
- * "Synonyms:" line would be worse than no line at all.
- */
-export function DictionaryDetails({
-  entry,
-  labels
-}: {
-  entry: DictionaryEntry;
-  labels: TranslationKeys['dictionary'];
-}) {
-  const rows: Array<{ key: string; icon: ReactNode; label: string; value: ReactNode }> = [
-    {
-      key: 'meaning',
-      icon: <BookIcon className="h-3.5 w-3.5" />,
-      label: labels.meaning,
-      value: (
-        <span className="font-medium text-slate-900 dark:text-slate-100">
-          {entry.meanings.join(', ')}
-        </span>
-      )
-    }
-  ];
-
-  if (entry.pronunciation) {
-    rows.push({
-      key: 'pronunciation',
-      icon: <SoundIcon className="h-3.5 w-3.5" />,
-      label: labels.pronunciation,
-      value: <span className="font-mono text-[12px]">{entry.pronunciation}</span>
-    });
-  }
-
-  if (entry.partsOfSpeech?.length) {
-    rows.push({
-      key: 'pos',
-      icon: <TagIcon className="h-3.5 w-3.5" />,
-      label: labels.partOfSpeech,
-      value: entry.partsOfSpeech
-        .map((item) => {
-          const name = labels.pos[item.pos] ?? labels.pos.other;
-          return item.forms ? `${name}: ${item.forms}` : name;
-        })
-        .join('; ')
-    });
-  }
-
-  if (entry.synonyms?.length) {
-    rows.push({
-      key: 'synonyms',
-      icon: <SynonymIcon className="h-3.5 w-3.5" />,
-      label: labels.synonyms,
-      value: entry.synonyms.join(', ')
-    });
-  }
-
-  if (entry.antonyms?.length) {
-    rows.push({
-      key: 'antonyms',
-      icon: <AntonymIcon className="h-3.5 w-3.5" />,
-      label: labels.antonyms,
-      value: entry.antonyms.join(', ')
-    });
-  }
-
-  return (
-    <dl className="space-y-1.5">
-      {rows.map((row) => (
-        <div key={row.key} className="flex items-baseline gap-2 text-[13px] leading-relaxed">
-          <dt className="flex shrink-0 items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
-            <span className="translate-y-[2px] text-slate-400 dark:text-slate-500">{row.icon}</span>
-            {row.label}:
-          </dt>
-          <dd className="break-anywhere min-w-0 text-slate-600 dark:text-slate-300">{row.value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 /* -------------------------------------------------------------------------- */
 /* Modal                                                                       */
 /* -------------------------------------------------------------------------- */
@@ -787,47 +680,6 @@ export function Modal({
         )}
       </div>
     </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Copy button                                                                 */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Copy affordance with a transient "copied" state, used in both the side panel
- * and the popup so the feedback timing is identical.
- */
-export function CopyButton({
-  copied,
-  onCopy,
-  labelCopy,
-  labelCopied,
-  compact
-}: {
-  copied: boolean;
-  onCopy: () => void;
-  labelCopy: string;
-  labelCopied: string;
-  compact?: boolean;
-}) {
-  if (compact) {
-    return (
-      <IconButton label={copied ? labelCopied : labelCopy} onClick={onCopy}>
-        {copied ? <CheckIcon className="h-4 w-4 text-emerald-500" /> : <CopyIcon className="h-4 w-4" />}
-      </IconButton>
-    );
-  }
-
-  return (
-    <Button size="sm" variant="secondary" onClick={onCopy}>
-      {copied ? (
-        <CheckIcon className="h-3.5 w-3.5 text-emerald-500" />
-      ) : (
-        <CopyIcon className="h-3.5 w-3.5" />
-      )}
-      {copied ? labelCopied : labelCopy}
-    </Button>
   );
 }
 

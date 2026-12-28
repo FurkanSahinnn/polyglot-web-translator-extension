@@ -1,8 +1,7 @@
-import { MODEL_PROBE_TEXT } from '@/shared/constants';
 import { CheckCircleIcon } from '@/shared/icons';
 import { useTexts } from '../i18n';
 
-/** Proof that translating works: the test sentence and what came back. */
+/** Proof that translating works: what came back for the test sentence. */
 export function SampleResult({ title, sample }: { title: string; sample?: string }) {
   const { t } = useTexts();
   return (
@@ -12,10 +11,7 @@ export function SampleResult({ title, sample }: { title: string; sample?: string
         <p className="font-medium">{title}</p>
         {sample && (
           <p className="break-anywhere">
-            <span className="sr-only">{t.options.sampleLabel}: </span>
-            <span lang="en">“{MODEL_PROBE_TEXT}”</span>
-            <span aria-hidden="true"> → </span>
-            <span>“{sample}”</span>
+            {t.options.sampleLabel}: <bdi>“{sample}”</bdi>
           </p>
         )}
       </div>

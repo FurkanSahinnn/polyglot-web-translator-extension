@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MODEL_PROBE_TEXT } from '@/shared/constants';
+import { modelProbe } from '@/shared/constants';
 import type { LocalStatusSnapshot, UserPreferences } from '@/shared/types';
 import { installChromeFake } from '../support/chrome-fake';
 
@@ -92,7 +92,7 @@ describe('first run with a local tool', () => {
 
     fireEvent.click(await button('Use Claude Code'));
     await heading('You’re ready to translate');
-    expect(screen.getByText(MODEL_PROBE_TEXT)).toBeTruthy();
+    expect(screen.getByText(modelProbe('en').text)).toBeTruthy();
     expect(screen.getByText('Merhaba, bugün nasılsın?')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Set this up later' })).toBeNull();
     await waitFor(() => expect(preferences().defaultProvider).toBe('claude-cli'));

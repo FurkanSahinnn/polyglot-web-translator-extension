@@ -1,7 +1,7 @@
 # Polyglot Web Translator
 
 <p align="center">
-  <img src="public/icons/polyglot_web_translator_logo_dark_theme.png" alt="Polyglot Web Translator Logo" width="128" height="128">
+  <img src=".github/assets/logo-dark.png" alt="Polyglot Web Translator Logo" width="128" height="128">
 </p>
 
 <p align="center">
