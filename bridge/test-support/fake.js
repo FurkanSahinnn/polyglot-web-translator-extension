@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 
 /**
@@ -33,6 +34,8 @@ export function startGrandchild() {
 /** A process that left our group and keeps our output open for ten seconds. */
 export function startEscapee() {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], {
+    // Windows does not delete a folder that a process is working in.
+    cwd: path.dirname(process.execPath),
     detached: true,
     stdio: ['ignore', 'inherit', 'inherit']
   });
