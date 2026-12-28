@@ -97,6 +97,14 @@ export function disconnectBridge(failure?: TranslationFailure): void {
   closing.port.disconnect();
 }
 
+/**
+ * Make the next request start the bridge afresh, unless that would cut something
+ * off. After an update, the running one is still the old version.
+ */
+export function restartIdleBridge(): void {
+  if (connection?.pending.size === 0) disconnectBridge();
+}
+
 function drop(target: Connection, failure: TranslationFailure): void {
   if (connection === target) {
     connection = undefined;

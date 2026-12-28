@@ -19,7 +19,13 @@ import type {
   TranslationErrorCode
 } from '@/shared/types';
 import { TranslationFailure, toFailure } from '../failure';
-import { bridgeVersion, disconnectBridge, queryEngineModels, queryEngineStatus } from './client';
+import {
+  bridgeVersion,
+  disconnectBridge,
+  queryEngineModels,
+  queryEngineStatus,
+  restartIdleBridge
+} from './client';
 
 const FRESH_MS = 5 * 60_000;
 /** A problem is trusted only briefly: the user is probably fixing it right now. */
@@ -67,6 +73,8 @@ async function loadStatus(refresh: boolean): Promise<LocalStatusSnapshot> {
   const freshFor = allReady ? FRESH_MS : PROBLEM_FRESH_MS;
   if (!refresh && usable && Date.now() - cached.checkedAt < freshFor) return cached;
 
+  // Someone pressing "Check again" may just have updated the bridge.
+  if (refresh) restartIdleBridge();
   // The host has a cache of its own, which must not repeat the problem either.
   return writeLocalStatus(await queryStatus(refresh || !allReady));
 }

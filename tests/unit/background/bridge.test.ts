@@ -111,10 +111,22 @@ describe('status', () => {
     expect(a).toMatchObject({ bridge: 'ready', bridgeVersion: '1.2.3', engines: { 'codex-cli': { state: 'ready' } } });
     await status(fake);
     expect(host.types()).toEqual(['hello', 'status', 'status', 'status']);
+    // "Check again" also starts the bridge afresh, since it may have been updated.
     await status(fake, true);
-    expect(host.types()).toHaveLength(7);
+    expect(host.types().slice(4)).toEqual(['hello', 'status', 'status', 'status']);
+    expect(host.hosts.map(({ closed }) => closed)).toEqual([true, false]);
     expect(host.requests.at(-1)).toMatchObject({ refresh: true });
     expect(stored(fake).bridge).toBe('ready');
+  });
+
+  it('does not cut off a running translation to check again', async () => {
+    let host!: ReturnType<typeof installNativeHost>;
+    const fake = await startWorker({}, (f) => (host = installNativeHost(f, readyHost)));
+    openTranslatePort(fake, { text: 'Hello.', provider: 'codex-cli' });
+    await settle();
+    await status(fake, true);
+    expect(host.hosts).toHaveLength(1);
+    expect(host.hosts[0].closed).toBe(false);
   });
 
   it('looks again soon after a problem, past the host’s own cache', async () => {
