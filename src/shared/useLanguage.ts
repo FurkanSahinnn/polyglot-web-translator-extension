@@ -1,19 +1,16 @@
-/**
- * Language Hook
- * Manages UI language state
- */
+/** The language of the extension's own pages. */
 
-import { useState, useEffect, useCallback } from 'react';
-import { storage } from './browser-api';
+import { useCallback, useEffect, useState } from 'react';
 import { STORAGE_KEYS } from './constants';
-import { 
-  getTranslations, 
-  interpolate, 
+import {
   defaultLanguage,
-  type LanguageCode, 
-  type TranslationKeys 
+  getTranslations,
+  interpolate,
+  type LanguageCode,
+  type TranslationKeys
 } from './i18n';
-import type { UserPreferences } from './types';
+import { reportError } from './logger';
+import { normalizePreferences, onStoreChange, patchPreferences, readPreferences } from './store';
 
 interface UseLanguageReturn {
   language: LanguageCode;
@@ -22,88 +19,47 @@ interface UseLanguageReturn {
   formatMessage: (template: string, params?: Record<string, string | number>) => string;
 }
 
-/**
- * Hook to manage UI language
- */
-export function useLanguage(): UseLanguageReturn {
-  const [language, setLanguageState] = useState<LanguageCode>(defaultLanguage);
-  const [translations, setTranslations] = useState<TranslationKeys>(getTranslations(defaultLanguage));
-
-  // Load language from storage on mount
-  useEffect(() => {
-    const loadLanguage = async () => {
-      try {
-        const data = await storage.get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES]);
-        const savedLang = (data.preferences?.language as LanguageCode) || defaultLanguage;
-        setLanguageState(savedLang);
-        setTranslations(getTranslations(savedLang));
-      } catch (error) {
-        console.error('Failed to load language:', error);
-      }
-    };
-
-    loadLanguage();
-  }, []);
-
-  // Listen for storage changes (language changed from another page)
-  useEffect(() => {
-    const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }) => {
-      if (changes[STORAGE_KEYS.PREFERENCES]) {
-        const newPrefs = changes[STORAGE_KEYS.PREFERENCES].newValue as UserPreferences | undefined;
-        if (newPrefs?.language) {
-          const newLang = newPrefs.language as LanguageCode;
-          setLanguageState(newLang);
-          setTranslations(getTranslations(newLang));
-        }
-      }
-    };
-
-    chrome.storage.onChanged.addListener(handleStorageChange);
-    return () => chrome.storage.onChanged.removeListener(handleStorageChange);
-  }, []);
-
-  // Set language function
-  const setLanguage = useCallback(async (newLang: LanguageCode) => {
-    try {
-      const data = await storage.get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES]);
-      const currentPrefs = data.preferences || {};
-      
-      await storage.set({
-        [STORAGE_KEYS.PREFERENCES]: {
-          ...currentPrefs,
-          language: newLang
-        }
-      });
-
-      setLanguageState(newLang);
-      setTranslations(getTranslations(newLang));
-    } catch (error) {
-      console.error('Failed to save language:', error);
-    }
-  }, []);
-
-  // Format message with interpolation
-  const formatMessage = useCallback((template: string, params?: Record<string, string | number>) => {
-    if (!params) return template;
-    return interpolate(template, params);
-  }, []);
-
-  return {
-    language,
-    t: translations,
-    setLanguage,
-    formatMessage,
-  };
+export function formatMessage(template: string, params?: Record<string, string | number>): string {
+  return params ? interpolate(template, params) : template;
 }
 
 /**
- * Get current language synchronously (for initial render)
+ * Tell the browser which language the page is in. Screen readers choose their
+ * voice by it, and CSS needs it to turn a Turkish "i" into "İ" instead of "I".
  */
-export async function getStoredLanguage(): Promise<LanguageCode> {
-  try {
-    const data = await storage.get<{ preferences: UserPreferences }>([STORAGE_KEYS.PREFERENCES]);
-    return (data.preferences?.language as LanguageCode) || defaultLanguage;
-  } catch {
-    return defaultLanguage;
-  }
+export function useDocumentLanguage(language: LanguageCode): void {
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
+}
+
+export function useLanguage(): UseLanguageReturn {
+  const [language, setLanguageState] = useState<LanguageCode>(defaultLanguage);
+  useDocumentLanguage(language);
+
+  useEffect(() => {
+    let active = true;
+    readPreferences()
+      .then((preferences) => active && setLanguageState(preferences.language))
+      .catch((error: unknown) => reportError('load language', error));
+
+    const stop = onStoreChange([STORAGE_KEYS.PREFERENCES], (changes) =>
+      setLanguageState(normalizePreferences(changes[STORAGE_KEYS.PREFERENCES].newValue).language)
+    );
+    return () => {
+      active = false;
+      stop();
+    };
+  }, []);
+
+  const setLanguage = useCallback(async (next: LanguageCode) => {
+    setLanguageState(next);
+    try {
+      await patchPreferences({ language: next });
+    } catch (error) {
+      reportError('save language', error);
+    }
+  }, []);
+
+  return { language, t: getTranslations(language), setLanguage, formatMessage };
 }

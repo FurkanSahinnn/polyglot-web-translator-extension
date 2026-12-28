@@ -5,8 +5,9 @@
  * Size and colour come from the parent via `className` sizing and text colour.
  */
 
-import type { ReactNode } from 'react';
-import type { ProviderType } from './types';
+import { useId, type ReactNode } from 'react';
+import { PROVIDERS, isLocalProvider } from './constants';
+import type { LocalProviderType, ProviderType } from './types';
 
 interface IconProps {
   className?: string;
@@ -176,6 +177,15 @@ export function ExternalLinkIcon(props: IconProps) {
     <Svg {...props}>
       <path d="M14 4h6v6M20 4l-8 8" />
       <path d="M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
+    </Svg>
+  );
+}
+
+export function ComputerIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4M7.5 8.5l2 1.75-2 1.75M12 12h3" />
     </Svg>
   );
 }
@@ -403,6 +413,83 @@ export function ProviderLogo({ provider, className }: IconProps & { provider: Pr
     case 'openrouter':
       return <OpenRouterLogo className={className} />;
     default:
-      return null;
+      return <InitialsMark initials={LOCAL_INITIALS[provider]} className={className} />;
   }
+}
+
+/** Plain letters on purpose: these vendors' logos are not ours to use as product marks. */
+const LOCAL_INITIALS: Record<LocalProviderType, string> = {
+  'claude-cli': 'CC',
+  'codex-cli': 'Cx',
+  'opencode-cli': 'OC'
+};
+
+function InitialsMark({ initials, className }: IconProps & { initials: string }) {
+  return (
+    <svg className={className ?? 'h-5 w-5'} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <text
+        x="12"
+        y="12.5"
+        fill="currentColor"
+        fontSize="15"
+        fontWeight="700"
+        letterSpacing="-0.4"
+        textAnchor="middle"
+        dominantBaseline="central"
+      >
+        {initials}
+      </text>
+    </svg>
+  );
+}
+
+/** Square tile that identifies a provider in lists. CLIs get a neutral one. */
+export function ProviderTile({ provider, className }: IconProps & { provider: ProviderType }) {
+  const local = isLocalProvider(provider);
+  return (
+    <span
+      className={`flex shrink-0 items-center justify-center rounded-lg ${className ?? 'h-9 w-9'} ${
+        local
+          ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-100'
+          : 'text-white'
+      }`}
+      style={local ? undefined : { backgroundColor: PROVIDERS[provider].accent }}
+      aria-hidden="true"
+    >
+      <ProviderLogo provider={provider} className={local ? 'h-3/4 w-3/4' : 'h-1/2 w-1/2'} />
+    </span>
+  );
+}
+
+/* ========================================================================== */
+/* Our own mark                                                               */
+/* ========================================================================== */
+
+/**
+ * The logo for small sizes. The full artwork has a wordmark and fine outlines that
+ * turn into a smudge below about 100 px.
+ */
+export function PolyglotMark({ className }: IconProps) {
+  const gradient = useId();
+  return (
+    <svg className={className ?? 'h-9 w-9'} viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#4f46e5" />
+          <stop offset="1" stopColor="#9333ea" />
+        </linearGradient>
+      </defs>
+      <rect width="36" height="36" rx="9" fill={`url(#${gradient})`} />
+      <g
+        fill="none"
+        stroke="#fff"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M7.5 11h12M13.5 8v3M17 11c-1.2 5-4.6 8.6-9 10.6M10.6 14.5c1.3 2.8 3.4 5 6 6.3" />
+        <path d="m17.5 28 5.5-12.5L28.5 28M19.5 24h7" />
+      </g>
+    </svg>
+  );
 }
