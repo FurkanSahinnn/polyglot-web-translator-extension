@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ensureDir } from './paths.js';
 
@@ -17,8 +17,9 @@ import { ensureDir } from './paths.js';
  *   chromiumIds: string[],
  *   firefoxIds: string[],
  *   hostDir?: string,
+ *   createdDirs?: string[],
  *   found?: Partial<Record<import('./constants.js').CliName, string>>
- * }} InstallRecord `found` holds where each CLI was when installing from a terminal, whose
+ * }} InstallRecord `createdDirs` are browser folders that did not exist before. `found` holds where each CLI was when installing from a terminal, whose
  *   PATH is the user's real one.
  */
 
@@ -44,9 +45,29 @@ export function writeFileAtomic(
     writeFileSync(temporary, content, { mode });
     renameSync(temporary, file);
   } catch (error) {
-    rmSync(temporary, { force: true });
+    removeFile(temporary);
     throw error;
   }
+}
+
+/** Delete a file if it is there. (`rmSync` has trouble with names like "Şahin" on some Windows versions.) */
+export function removeFile(/** @type {string} */ file) {
+  try {
+    unlinkSync(file);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error;
+  }
+}
+
+/** @param {string} dir @returns {string[]} Every file below it, relative and in a fixed order. */
+export function listFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .flatMap((entry) =>
+      entry.isDirectory()
+        ? listFiles(path.join(dir, entry.name)).map((name) => path.join(entry.name, name))
+        : [entry.name]
+    );
 }
 
 export function writeJson(/** @type {string} */ file, /** @type {unknown} */ value) {
@@ -63,5 +84,16 @@ export function readInstall(files) {
   const record = readJson(files.install) ?? {};
   const strings = (/** @type {unknown} */ list) =>
     Array.isArray(list) ? list.filter((item) => typeof item === 'string') : [];
-  return { ...record, chromiumIds: strings(record.chromiumIds), firefoxIds: strings(record.firefoxIds) };
+  return {
+    ...record,
+    chromiumIds: strings(record.chromiumIds),
+    firefoxIds: strings(record.firefoxIds),
+    createdDirs: strings(record.createdDirs)
+  };
+}
+
+/** Whether the folder is ours, and not one that merely has files of the same names. */
+export function isInstalled(/** @type {import('./paths.js').Layout} */ files) {
+  const record = readJson(files.install);
+  return Array.isArray(record?.chromiumIds) && Array.isArray(record?.firefoxIds);
 }

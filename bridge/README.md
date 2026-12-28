@@ -30,7 +30,8 @@ It has no dependencies and needs Node.js 18 or newer.
 3. Press “Check again” in the extension.
 
 Everything is installed for your user account only; no administrator rights are needed. To update, run
-the same command again.
+the same command again and press “Check again”. The previous version's files stay until the next
+update, because the browser may still be running them.
 
 ### From a clone, before the package is on npm
 
@@ -93,10 +94,13 @@ is built so that a page cannot make them do either.
   through a shell, and page text never becomes an argument or part of a configuration.
 - **Tools are switched off, and this is verified.** Claude Code has to list zero tools before its
   answer is used. Codex has to confirm an isolated thread. OpenCode runs an agent that denies every
-  permission. If a tool still appears, the translation is stopped with `cli-unsafe`.
+  permission. If the model asks for a tool anyway, the translation is stopped with `cli-unsafe`.
 - **`@file` mentions are off.** Claude Code replaces `@some/path` in a prompt with that file's content
   even when it has no tools, so a page could have asked for private files. Two independent switches
   prevent it.
+- **Text cannot be a command.** Some tools run a prompt that starts with `/` as a command, and in
+  OpenCode 2 your own command files may contain shell lines. The bridge starts every prompt with a
+  fixed word, so a page's text is never in that position.
 - **Your setup for coding stays out.** MCP servers, hooks and memory files such as `CLAUDE.md` and
   `AGENTS.md` are not used, and nothing is kept in the tools' history. The working folder is empty.
 - **Only your extension may connect.** The browser checks the extension ID, and the bridge checks it
@@ -117,6 +121,7 @@ Start with `npx polyglot-bridge doctor`.
 | A tool is not found | Run `install` again from a terminal where the tool works, or set its path: `polyglot-bridge config set claude.path /full/path/to/claude` |
 | “Not signed in”, although you are | Sign in from a normal terminal, then press “Check again”. If your sign-in is an environment variable in your shell's profile, a browser started from the desktop does not see it |
 | Your provider needs a proxy | `polyglot-bridge config set proxy http://host:port` |
+| “could not be changed” for a browser | Its `NativeMessagingHosts` is a file or a link that leads nowhere. Remove it and install again; the other browsers are already done |
 | “Too old” | Update the tool with the command `doctor` shows. The bridge does not fall back to a less safe way of running it |
 | OpenCode fails with a database error | OpenCode 1 and 2 cannot share a data folder. This also happens without the bridge; keep one version |
 
@@ -146,4 +151,5 @@ your browsers alone. The code is plain JavaScript with JSDoc types, without a bu
 npx polyglot-bridge uninstall
 ```
 
-The tools themselves and their sign-ins are not touched.
+The tools themselves and their sign-ins are not touched. Files the installer did not create are left
+in place and listed.

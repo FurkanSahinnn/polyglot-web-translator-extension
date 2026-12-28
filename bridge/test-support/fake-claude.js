@@ -1,4 +1,4 @@
-import { args, forever, mode, onJsonLine, print, readStdin, record, startGrandchild, translated } from './fake.js';
+import { args, forever, mode, onJsonLine, print, readStdin, record, startEscapee, startGrandchild, translated } from './fake.js';
 
 const flags = ['--safe-mode', '--strict-mcp-config', '--tools', '--no-session-persistence', '--effort'];
 record({ args, env: { attachments: process.env.CLAUDE_CODE_DISABLE_ATTACHMENTS, home: process.env.CLAUDE_CONFIG_DIR }, cwd: process.cwd() });
@@ -42,6 +42,10 @@ async function translate() {
   if (mode === 'limit') return result({ is_error: true, api_error_status: 429, result: "You've hit your weekly limit" });
   if (mode === 'no-model') return result({ is_error: true, api_error_status: 404, result: 'There is an issue with the selected model' });
   if (mode === 'offline') return result({ is_error: true, result: 'Connection refused (ECONNREFUSED)' });
+  if (mode === 'escape') {
+    startEscapee();
+    process.exit(3);
+  }
   if (mode === 'crash') return void (process.exitCode = 3);
 
   event({ type: 'message_start' });

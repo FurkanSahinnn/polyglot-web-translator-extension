@@ -12,6 +12,11 @@ else process.exitCode = 2;
 
 /** Version 1, and the part of version 2 that reports MCP servers. */
 function serve() {
+  if (mode === 'old' && args.includes('--pure')) {
+    console.log('opencode serve\n\nOptions:\n      --port        port to listen on                [number] [default: 0]');
+    process.exitCode = 1;
+    return;
+  }
   record({ args, config, configDir: process.env.OPENCODE_CONFIG_DIR, started: process.pid });
   const password = process.env.OPENCODE_SERVER_PASSWORD;
   /** @type {http.ServerResponse | undefined} */
@@ -121,6 +126,8 @@ function acp() {
     if (method !== 'session/prompt') return id === undefined || reply({});
 
     const user = params.prompt[0].text;
+    // The real one runs a command here.
+    if (user.trim().startsWith('/')) return record({ command: user }), reply({ stopReason: 'end_turn' });
     if (mode === 'silent') return;
     if (mode === 'grandchild') return startGrandchild();
     if (mode === 'limit') return refuse({ code: -32003, message: 'You have hit your usage limit.', data: { errorName: 'provider.quota', status: 429 } });

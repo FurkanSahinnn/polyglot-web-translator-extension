@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -55,6 +55,37 @@ export function layout(root) {
 /** @typedef {ReturnType<typeof layout>} Layout */
 
 export function ensureDir(/** @type {string} */ dir) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  createDirs(dir);
   return dir;
+}
+
+/**
+ * Create a folder and the ones above it, and tell which were missing.
+ *
+ * @param {string} dir @returns {string[]} Outermost first.
+ */
+export function createDirs(dir) {
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+    return [dir];
+  } catch (error) {
+    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (code === 'ENOENT' && path.dirname(dir) !== dir) {
+      const parents = createDirs(path.dirname(dir));
+      // Still missing although its parent is there: a link that leads nowhere.
+      if (!parents.length) throw error;
+      return [...parents, ...createDirs(dir)];
+    }
+    if (isDirectory(dir)) return [];
+    throw error;
+  }
+}
+
+/** @param {string} dir */
+export function isDirectory(dir) {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
 }

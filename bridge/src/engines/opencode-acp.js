@@ -1,15 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { abortable } from '../abort.js';
 import { LIMITS } from '../constants.js';
 import { BridgeError, classifyFailure, unsafe } from '../errors.js';
 import { ManagedProcess } from '../process.js';
 import { RpcProcess } from '../rpc.js';
-import { writeFileAtomic } from '../store.js';
+import { removeFile, writeFileAtomic } from '../store.js';
 import { WarmPool } from '../warm.js';
-import { abortable, interrupted } from './engine.js';
+import { interrupted } from './engine.js';
 import { AGENT, LEFTOVER_MS, mcpNames } from './opencode-shared.js';
 
 const GUARD = fileURLToPath(new URL('../guard.js', import.meta.url));
@@ -67,7 +68,7 @@ class AcpProcess {
       }
     });
     this.rpc.closed.then(() => {
-      rmSync(this.promptFile, { force: true });
+      removeFile(this.promptFile);
       for (const session of this.sessions.values()) session.fail(this.rpc.exitError());
     });
   }
@@ -182,7 +183,7 @@ export class OpencodeAcp {
     const { prompts } = this.engine.context.files;
     for (const name of readdirSync(prompts)) {
       const file = path.join(prompts, name);
-      if (Date.now() - statSync(file).mtimeMs > LEFTOVER_MS) rmSync(file, { force: true });
+      if (Date.now() - statSync(file).mtimeMs > LEFTOVER_MS) removeFile(file);
     }
     const answer = await server.rpc.request('session/list', { cwd: server.cwd });
     for (const session of answer.sessions ?? []) {
@@ -232,6 +233,7 @@ export class OpencodeAcp {
         failed.catch(() => {});
         server.sessions.set(sessionId, { fail, update: followUpdates(job, fail) });
 
+        if (job.signal.aborted) throw job.signal.reason;
         this.#requireAgent(initial);
         let options = initial;
         if (job.model) {
@@ -259,7 +261,7 @@ export class OpencodeAcp {
         await server.deleteSession(sessionId);
         server.sessions.delete(sessionId);
       }
-    });
+    }, job.signal);
   }
 
   refresh() {

@@ -1,6 +1,7 @@
+import { abortable } from '../abort.js';
 import { BridgeError, classifyFailure, unsafe } from '../errors.js';
 import { ManagedProcess, run } from '../process.js';
-import { Engine, abortable, interrupted, titleCase } from './engine.js';
+import { Engine, interrupted, titleCase } from './engine.js';
 
 /** Fast and cheap enough for text on a page, and part of every plan. */
 const DEFAULT_MODEL = 'haiku';

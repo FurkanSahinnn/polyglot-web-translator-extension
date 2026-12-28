@@ -13,9 +13,12 @@ export const record = (/** @type {object} */ entry) =>
 export const print = (/** @type {unknown} */ value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 export const forever = () => setInterval(() => {}, 1000);
 
-/** What a translation of `text` looks like, in pieces. */
-export const translated = (/** @type {string} */ text) =>
-  mode === 'huge' ? Array(30).fill('x'.repeat(100_000)) : ['<', text, '>'];
+/** What a translation of `prompt` looks like, in pieces. */
+export const translated = (/** @type {string} */ prompt) => {
+  if (mode === 'huge') return Array(30).fill('x'.repeat(100_000));
+  if (mode === 'empty') return [' \n'];
+  return ['<', prompt.replace(/^Request:\n\n/, ''), '>'];
+};
 
 /** A process of its own that ignores polite requests to stop. */
 export function startGrandchild() {
@@ -25,6 +28,15 @@ export function startGrandchild() {
     { stdio: ['ignore', 'pipe', 'ignore'] }
   );
   child.stdout.once('data', () => record({ grandchild: child.pid }));
+}
+
+/** A process that left our group and keeps our output open for ten seconds. */
+export function startEscapee() {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], {
+    detached: true,
+    stdio: ['ignore', 'inherit', 'inherit']
+  });
+  child.unref();
 }
 
 /** @param {(message: any) => void} receive */

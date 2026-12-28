@@ -1,24 +1,29 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { abortable } from '../abort.js';
 import { LIMITS } from '../constants.js';
 import { BridgeError, classifyFailure, unsafe } from '../errors.js';
 import { ManagedProcess, readLines } from '../process.js';
 import { WarmPool } from '../warm.js';
-import { abortable, interrupted } from './engine.js';
+import { interrupted } from './engine.js';
 import { AGENT, LEFTOVER_MS, mcpNames } from './opencode-shared.js';
 
+const USAGE = /unknown (?:argument|option)|^ +--\w.*\[(?:string|number|boolean)\]/im;
 const GUARD = fileURLToPath(new URL('../guard.js', import.meta.url));
 
 /** A private `opencode serve`: loopback only, random port and password. */
 class ServeProcess {
   password = randomBytes(24).toString('base64url');
   port = 0;
+  /** What it printed first. */
+  greeting = '';
   /** @type {Map<string, (event: any) => void>} By session id. */
   sessions = new Map();
 
   /** @param {import('../discovery.js').Cli} cli @param {import('./opencode.js').OpencodeEngine} engine @param {string[]} mcp */
   constructor(cli, engine, mcp) {
+    this.engine = engine;
     const config = {
       share: 'disabled',
       autoupdate: false,
@@ -51,6 +56,7 @@ class ServeProcess {
     this.process = new ManagedProcess(
       { ...launch, command: process.execPath, args: [GUARD, launch.command, ...launch.args] },
       (line) => {
+        if (this.greeting.length < 10_000) this.greeting += `${line}\n`;
         const port = /http:\/\/127\.0\.0\.1:(\d+)/.exec(line)?.[1];
         if (port) listening(Number(port));
       }
@@ -83,7 +89,10 @@ class ServeProcess {
     try {
       this.port = await Promise.race([
         this.listening,
-        this.process.closed.then(() => Promise.reject(this.exitError())),
+        this.process.closed.then(() => {
+          // Versions before `--pure` answer it with their usage.
+          throw USAGE.test(this.greeting + this.process.stderr) ? this.engine.outdated() : this.exitError();
+        }),
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new BridgeError('timeout', 'OpenCode did not start in time.')), LIMITS.startMs);
         })
@@ -245,7 +254,11 @@ export class OpencodeServe {
   /** @param {import('./engine.js').TranslateJob} job */
   async translate(job) {
     return this.pool.use('', async (server) => {
-      const session = await abortable(server.call('POST', '/session', { title: 'Polyglot' }), job.signal);
+      const opening = server.call('POST', '/session', { title: 'Polyglot' });
+      const session = await abortable(opening, job.signal).catch((error) => {
+        opening.then(({ id }) => server.dropSession(id), () => {});
+        throw error;
+      });
       const url = sessionPath(session.id);
       let running = false;
       try {
@@ -274,11 +287,13 @@ export class OpencodeServe {
         return result;
       } finally {
         // Deleting alone would let the model finish its answer first.
-        if (running && server.alive) await server.call('POST', `${url}/abort`, {}, 2000).catch(() => server.process.kill());
+        if (running && server.alive) {
+          await server.call('POST', `${url}/abort`, {}, 2000).catch(() => this.pool.retireServer(server));
+        }
         await server.dropSession(session.id);
         server.sessions.delete(session.id);
       }
-    });
+    }, job.signal);
   }
 
   refresh() {

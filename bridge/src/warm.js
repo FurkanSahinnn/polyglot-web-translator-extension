@@ -1,3 +1,4 @@
+import { abortable } from './abort.js';
 import { LIMITS } from './constants.js';
 import { BridgeError } from './errors.js';
 
@@ -26,9 +27,10 @@ export class WarmPool {
    *
    * @template R
    * @param {string} key @param {(server: T) => Promise<R>} job
+   * @param {AbortSignal} [signal] Ends the wait for a server that is still starting.
    * @returns {Promise<R>}
    */
-  async use(key, job) {
+  async use(key, job, signal) {
     let entry = this.#entries.get(key);
     const reused = entry !== undefined;
     if (!entry) {
@@ -38,14 +40,15 @@ export class WarmPool {
     clearTimeout(entry.timer);
     entry.users++;
     try {
-      const server = await entry.server.catch((error) => {
+      const started = entry.server.catch((error) => {
         this.#forget(key, entry);
         throw error;
       });
+      const server = await (signal ? abortable(started, signal) : started);
       if (!server.alive) {
         this.#forget(key, entry);
         if (!reused) throw new BridgeError('cli-error', 'The tool stopped right after starting.');
-        return await this.use(key, job); // It died while idle.
+        return await this.use(key, job, signal); // It died while idle.
       }
       return await job(server);
     } finally {
@@ -58,6 +61,15 @@ export class WarmPool {
   /** Any key that is already running, to answer a question that suits every server. */
   anyKey() {
     return this.#entries.keys().next().value;
+  }
+
+  /** Forget one server, which no longer behaves. @param {T} server */
+  async retireServer(server) {
+    for (const [key, entry] of [...this.#entries]) {
+      if ((await entry.server.catch(() => undefined)) !== server) continue;
+      this.#forget(key, entry);
+      this.#settle(key, entry);
+    }
   }
 
   /** Forget the current servers: new work gets fresh ones, running work may finish. */

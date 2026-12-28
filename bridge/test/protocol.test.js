@@ -110,6 +110,9 @@ test('failures get the right code', () => {
     ["You've hit your session limit · resets 3pm", undefined, 'rate-limited'],
     ['Free usage limit reached', undefined, 'rate-limited'],
     ['Credit balance is too low', undefined, 'rate-limited'],
+    ['Input token limit exceeded', undefined, 'cli-error'],
+    ['prompt is too long: 250000 tokens > 200000 maximum', undefined, 'cli-error'],
+    ['This would exceed your rate limit of 30,000 input tokens per minute', undefined, 'rate-limited'],
     ['Model not found: a/b.', undefined, 'model-unavailable'],
     ['fetch failed: getaddrinfo ENOTFOUND api.example.com', undefined, 'network'],
     ['Internal server error', 500, 'cli-error'],
@@ -119,6 +122,10 @@ test('failures get the right code', () => {
 });
 
 test('details are short, plain and without credentials', () => {
-  assert.equal(cleanDetail('\u001b[31mError:\u001b[0m\n  bad\tkey sk-ant-REDACTED '), 'Error: bad key [hidden]');
+  assert.equal(cleanDetail('\u001b[31mError:\u001b[0m\n  bad\tkey sk-ant-api03-AbCd '), 'Error: bad key [hidden]');
+  for (const secret of ['AIzaSyA1234567890abcdefghijk', 'gho_16C7e42F292c6912E7710c838347Ae178B4a', 'eyJhbGciOiJ9IUzI1.eyJzdWIi0.abc']) {
+    assert.equal(cleanDetail(`key=${secret}`), 'key=[hidden]');
+  }
+  assert.equal(cleanDetail('unknown option --dangerously-skip-permissions'), 'unknown option --dangerously-skip-permissions');
   assert.equal(cleanDetail('x'.repeat(1000)).length, 300);
 });

@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, rmSync, rmdirSync } from 'node:fs';
+import { existsSync, rmdirSync } from 'node:fs';
 import path from 'node:path';
 import { HOST_NAME } from '../constants.js';
-import { readJson, writeJson } from '../store.js';
+import { createDirs } from '../paths.js';
+import { readJson, removeFile, writeJson } from '../store.js';
 
 /**
  * Where each browser looks for native messaging hosts, for the current user.
@@ -107,7 +108,7 @@ const isOurValue = (/** @type {string} */ value) => /[\\/]manifests[\\/](?:chrom
  *
  * @param {Browser} browser @param {string} launcher @param {string[]} ids
  * @param {{ manifests: string, reg: Reg }} options
- * @returns {Promise<{ file?: string, key?: string, foreign?: string }>} `foreign` is what we refused to replace.
+ * @returns {Promise<{ foreign?: string, createdDirs?: string[] }>} `foreign` is what we refused to replace.
  */
 export async function register(browser, launcher, ids, { manifests, reg }) {
   const content = manifest(browser.family, launcher, ids);
@@ -118,30 +119,47 @@ export async function register(browser, launcher, ids, { manifests, reg }) {
     writeJson(file, content);
     const { code } = await reg(['add', browser.key, '/ve', '/t', 'REG_SZ', '/d', file, '/f']);
     if (code !== 0) throw new Error(`reg.exe could not write ${browser.key}`);
-    return { file, key: browser.key };
+    return {};
   }
   const file = path.join(/** @type {string} */ (browser.dir), `${HOST_NAME}.json`);
   if (existsSync(file) && !isOurs(file)) return { foreign: file };
+  const createdDirs = createDirs(path.dirname(file));
   writeJson(file, content);
-  return { file };
+  return { createdDirs };
 }
 
-/** @param {Browser} browser @param {Reg} reg @returns {Promise<string | undefined>} What was left alone. */
-export async function unregister(browser, reg) {
+/**
+ * Undo `register`, for this installation only.
+ *
+ * @param {Browser} browser @param {string} launcher
+ * @param {{ manifests: string, reg: Reg }} options
+ * @returns {Promise<string | undefined>} What was left alone.
+ */
+export async function unregister(browser, launcher, { manifests, reg }) {
   if (browser.key) {
     const current = await regRead(reg, browser.key);
     if (current === undefined) return undefined;
-    if (!isOurValue(current)) return browser.key;
+    // The path itself cannot be compared: reg.exe garbles letters outside its code page.
+    if (!isOurValue(current) || !existsSync(path.join(manifests, `${browser.family}.json`))) return browser.key;
     await reg(['delete', browser.key, '/f']);
     return undefined;
   }
   const dir = /** @type {string} */ (browser.dir);
   const file = path.join(dir, `${HOST_NAME}.json`);
   if (!existsSync(file)) return undefined;
-  if (!isOurs(file)) return file;
-  rmSync(file);
-  if (readdirSync(dir).length === 0) rmdirSync(dir);
+  if (!isOurs(file) || readJson(file)?.path !== launcher) return file;
+  removeFile(file);
+  removeIfEmpty(dir);
   return undefined;
+}
+
+/** @param {string} dir */
+export function removeIfEmpty(dir) {
+  try {
+    rmdirSync(dir);
+  } catch {
+    // Not empty, a link, or already gone.
+  }
 }
 
 /**

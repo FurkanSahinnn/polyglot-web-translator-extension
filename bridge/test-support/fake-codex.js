@@ -14,6 +14,7 @@ function serve() {
     const reply = (/** @type {object} */ result) => print({ id, result });
     switch (method) {
       case 'initialize':
+        if (mode === 'slow-start') return setTimeout(() => reply({}), 3000);
         return reply({ userAgent: 'codex/0.180.0' });
       case 'account/read':
         return reply(mode === 'signed-out' ? { account: null, requiresOpenaiAuth: true } : { account: { type: 'chatgpt', planType: 'plus' }, requiresOpenaiAuth: true });
@@ -33,9 +34,14 @@ function serve() {
           ...(mode === 'old' ? {} : { isolatedDynamicTools: params.isolatedDynamicTools })
         });
       case 'turn/start':
+        // Its parser drops a line with half an emoji. The other text is for a server that stops reacting.
+        if (/\p{Surrogate}/u.test(params.input[0].text)) return;
+        if (params.input[0].text.endsWith('stuck')) return reply({ turn: { id: 'stuck' } });
         reply({ turn: { id: `turn-${params.threadId}` } });
         return turn(params.threadId, params.input[0].text);
       case 'turn/interrupt':
+        if (params.turnId === 'stuck') return;
+        return reply({});
       case 'thread/unsubscribe':
         return reply({});
     }
@@ -63,6 +69,7 @@ function turn(/** @type {string} */ threadId, /** @type {string} */ user) {
     print({ id: 900, method: 'item/commandExecution/requestApproval', params: { threadId } });
     return;
   }
+  if (mode === 'raw-call') return notify('rawResponseItem/completed', { item: { type: 'function_call', name: 'shell' } });
   if (mode === 'tools') return notify('item/started', { item: { type: 'commandExecution', id: 'c' } });
 
   notify('error', { error: { message: 'Reconnecting... 1/5' }, willRetry: true });

@@ -3,7 +3,7 @@ import { ENGINES } from '../constants.js';
 import { childEnv, findCli } from '../discovery.js';
 import { BridgeError, cleanDetail, toBridgeError } from '../errors.js';
 import { ensureDir } from '../paths.js';
-import { run } from '../process.js';
+import { killAll, run } from '../process.js';
 
 /**
  * @typedef {{
@@ -35,7 +35,7 @@ import { run } from '../process.js';
 
 /** What every engine shares: finding its CLI, starting it, reporting on it. */
 export class Engine {
-  /** @type {{ key: string, version: string } | undefined} */
+  /** @type {{ key: string, version: Promise<string> } | undefined} */
   #version;
 
   /** @param {Context} context @param {import('../constants.js').EngineId} id */
@@ -64,7 +64,8 @@ export class Engine {
       command: cli.command,
       args: [...cli.prefix, ...args],
       cwd: ensureDir(files.work),
-      env: childEnv(sys, cli, config, extraEnv)
+      env: childEnv(sys, cli, config, extraEnv),
+      owner: this
     };
   }
 
@@ -73,13 +74,22 @@ export class Engine {
     const file = cli.prefix[0] ?? cli.command;
     const key = `${file}:${statSync(file).mtimeMs}`;
     if (this.#version?.key === key) return this.#version.version;
+    const asked = { key, version: this.#askVersion(cli) };
+    this.#version = asked;
+    asked.version.catch(() => {
+      if (this.#version === asked) this.#version = undefined;
+    });
+    return asked.version;
+  }
+
+  /** @param {import('../discovery.js').Cli} cli */
+  async #askVersion(cli) {
     const result = await run(this.launch(cli, ['--version']));
     const version = /\d+\.\d+\.\d+(?:-[\w.]+)?/.exec(result.stdout)?.[0];
     if (!version) {
       const reason = result.timedOut ? 'it did not answer' : cleanDetail(result.stderr || result.error?.message);
       throw new BridgeError('cli-error', `${this.info.name} at ${cli.path} could not be started. ${reason}`.trim());
     }
-    this.#version = { key, version };
     return version;
   }
 
@@ -132,8 +142,13 @@ export class Engine {
     throw new Error('not implemented');
   }
 
-  /** Clean up what a CLI would keep. Processes are killed separately. */
+  /** Clean up what a CLI would keep. */
   async stop() {}
+
+  /** End every process, whatever it is doing. */
+  async kill() {
+    await killAll(this);
+  }
 }
 
 /** @type {Partial<Record<import('../errors.js').ErrorCode, EngineStatus['state']>>} */
@@ -157,20 +172,4 @@ export function titleCase(/** @type {string} */ text) {
     .filter(Boolean)
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join(' ');
-}
-
-/**
- * Settle with `work`, or reject as soon as `signal` aborts.
- *
- * @template T
- * @param {Promise<T>} work @param {AbortSignal} signal
- * @returns {Promise<T>}
- */
-export function abortable(work, signal) {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    if (signal.aborted) abort();
-    else signal.addEventListener('abort', abort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
 }

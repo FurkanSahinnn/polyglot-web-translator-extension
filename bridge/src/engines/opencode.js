@@ -27,9 +27,11 @@ export class OpencodeEngine extends Engine {
     if (major < 1) {
       throw this.outdated(`(${version}, a preview build) is not supported`);
     }
-    await this.#current?.driver.stop();
+    const previous = this.#current;
     const driver = major === 1 ? new OpencodeServe(this) : new OpencodeAcp(this);
+    // Set before anything is awaited, or a second request would start its own.
     this.#current = { version, driver };
+    await previous?.driver.stop();
     return driver;
   }
 

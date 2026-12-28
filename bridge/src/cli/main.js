@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINES, VERSION } from '../constants.js';
 import { findFromTerminal, launchFor } from '../discovery.js';
 import { CHROMIUM_ID, FIREFOX_ID } from '../origin.js';
-import { currentSystem, dataDir, ensureDir, layout } from '../paths.js';
-import { readConfig, readInstall, writeFileAtomic, writeJson } from '../store.js';
-import { browsers, isRegistered, register, systemReg, unregister } from './browsers.js';
+import { currentSystem, dataDir, ensureDir, isDirectory, layout } from '../paths.js';
+import { isInstalled, listFiles, readConfig, readInstall, readJson, removeFile, writeFileAtomic, writeJson } from '../store.js';
+import { browsers, isRegistered, register, removeIfEmpty, systemReg, unregister } from './browsers.js';
 import { launcher } from './launcher.js';
 import { openBridge } from './probe.js';
 import { createSay } from './text.js';
@@ -108,27 +109,40 @@ class Commands {
     if (!chromiumIds.length && !firefoxIds.length) throw new UsageError(say('needId'));
 
     for (const dir of [files.root, files.host, files.work]) ensureDir(dir);
-    const hostDir = this.#copyHost();
+    this.#makePrivate(files.root);
+    const hostDir = await this.#copyHost();
     const start = launcher(sys, hostDir, files.root);
     writeFileAtomic(start.file, start.content, 0o700);
 
     /** @type {import('../store.js').InstallRecord['found']} */
     const found = {};
     for (const { cli } of Object.values(ENGINES)) found[cli] = findFromTerminal(cli, sys);
-    writeJson(files.install, { version: VERSION, chromiumIds, firefoxIds, hostDir, found });
-    this.#removeOldHosts(hostDir);
+    const record = { version: VERSION, chromiumIds, firefoxIds, hostDir, createdDirs: earlier.createdDirs ?? [], found };
+    writeJson(files.install, record);
+    await this.#removeOldHosts(hostDir);
 
     const done = [];
+    let failed = false;
     for (const browser of browsers(sys)) {
       const ids = browser.family === 'chromium' ? chromiumIds : firefoxIds;
       if (!ids.length || !browser.detected) continue;
-      const result = await register(browser, start.file, ids, this.registry);
-      if (result.foreign) this.print(this.#bad(say('skippedForeign', { file: result.foreign })));
-      else done.push(browser.name);
+      try {
+        const result = await register(browser, start.file, ids, this.registry);
+        record.createdDirs.push(...(result.createdDirs ?? []));
+        if (!result.foreign) {
+          done.push(browser.name);
+          continue;
+        }
+        this.print(this.#bad(say('skippedForeign', { file: result.foreign })));
+      } catch (error) {
+        this.#printFailure(browser.name, error);
+      }
+      failed = true;
     }
+    writeJson(files.install, record);
 
     this.print(this.#good(say('installed')));
-    this.print(`  ${say('installedFor', { browsers: done.join(', ') })}`);
+    if (done.length) this.print(`  ${say('installedFor', { browsers: done.join(', ') })}`);
     this.print(`  ${say('installedIn', { dir: files.root })}`);
     this.print(`\n${say('toolsFound')}`);
     for (const { cli, name, install } of Object.values(ENGINES)) {
@@ -142,7 +156,7 @@ class Commands {
     if (!Object.values(found).some(Boolean)) this.print(`\n${say('needOne')}`);
     if (sys.platform === 'linux') this.print(`\n${say('snapNote')}`);
     this.print(`\n${say('nextStep')}`);
-    return 0;
+    return failed ? 1 : 0;
   }
 
   /** @param {string[]} args */
@@ -150,27 +164,71 @@ class Commands {
     if (args.length) throw new UsageError(this.say('unknownOption', { option: args[0] }));
     const { files, say } = this;
     const kept = [];
-    let removed = existsSync(files.install);
+    let failed = false;
+    const { createdDirs = [] } = readInstall(files);
+    const start = launcher(this.sys, files.host, files.root).file;
     for (const browser of browsers(this.sys)) {
-      const foreign = await unregister(browser, this.terminal.reg);
-      if (foreign) kept.push(foreign);
+      try {
+        const foreign = await unregister(browser, start, this.registry);
+        if (foreign) kept.push(foreign);
+      } catch (error) {
+        failed = true;
+        this.#printFailure(browser.name, error);
+      }
     }
-    // Only what we made: someone may have put a file of theirs into the folder.
-    for (const item of [
-      files.host, files.manifests, files.logs, files.work, files.prompts, files.opencode, files.config, files.install,
-      path.join(files.root, 'run-host.sh'), path.join(files.root, 'run-host.cmd')
-    ]) {
-      if (existsSync(item)) removed = true;
-      rmSync(item, { recursive: true, force: true, maxRetries: 3 });
+    // Someone may have pointed POLYGLOT_BRIDGE_HOME at a folder of their own.
+    const installed = isInstalled(files);
+    if (installed) {
+      createdDirs.reverse().forEach(removeIfEmpty);
+      await this.#removeData();
+      if (existsSync(files.root)) kept.push(...readdirSync(files.root).map((name) => path.join(files.root, name)));
     }
-    if (existsSync(files.root)) {
-      const rest = readdirSync(files.root);
-      if (rest.length) kept.push(...rest.map((name) => path.join(files.root, name)));
-      else rmdirSync(files.root);
-    }
-    this.print(removed ? this.#good(say('uninstalled')) : say('nothingToRemove'));
+    this.print(installed ? this.#good(say('uninstalled')) : say('nothingToRemove'));
     if (kept.length) this.print(`  ${say('keptFiles', { files: kept.join(', ') })}`);
-    return 0;
+    return failed ? 1 : 0;
+  }
+
+  /** Only what we made: files of the user's may be in the same folder. */
+  async #removeData() {
+    const { files } = this;
+    const remove = (/** @type {string} */ item) => rm(item, { recursive: true, force: true, maxRetries: 3 });
+    for (const dir of this.#hostDirs()) await remove(dir);
+    for (const name of ['v1', 'v2']) await remove(path.join(files.opencode, name));
+    const names = isDirectory(files.prompts) ? readdirSync(files.prompts) : [];
+    const items = [
+      ...names.filter((name) => /^[0-9a-f]{16}\.txt$/.test(name)).map((name) => path.join(files.prompts, name)),
+      ...['chromium.json', 'firefox.json'].map((name) => path.join(files.manifests, name)),
+      ...['bridge.log', 'bridge.log.1'].map((name) => path.join(files.logs, name)),
+      ...['run-host.sh', 'run-host.cmd'].map((name) => path.join(files.root, name))
+    ];
+    const config = Object.keys(readJson(files.config) ?? { foreign: true });
+    if (config.every((key) => Object.keys(SETTINGS).some((name) => name.split('.')[0] === key))) items.push(files.config);
+    // The record goes last, so that an interrupted removal can be repeated.
+    for (const item of [...items, files.install]) removeFile(item);
+    for (const dir of [files.host, files.manifests, files.logs, files.work, files.prompts, files.opencode, files.root]) {
+      removeIfEmpty(dir);
+    }
+  }
+
+  /** Every version of the bridge in the data folder, half-copied ones included. */
+  #hostDirs() {
+    const { host } = this.files;
+    if (!isDirectory(host)) return [];
+    return readdirSync(host)
+      .filter((name) => /^\d+\.\d+\.\d+[-.\w]*-[0-9a-f]{8}(?:\.\d+\.tmp)?$/.test(name))
+      .map((name) => path.join(host, name));
+  }
+
+  /** @param {string} browser @param {unknown} error */
+  #printFailure(browser, error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    this.print(this.#bad(this.say('browserFailed', { browser, reason })));
+  }
+
+  /** Settings and the launcher decide what runs, so nobody else may write here. */
+  #makePrivate(/** @type {string} */ dir) {
+    if (this.sys.platform === 'win32' || (statSync(dir).mode & 0o077) === 0) return;
+    chmodSync(dir, 0o700);
   }
 
   /** @param {string[]} args */
@@ -269,7 +327,7 @@ class Commands {
       if (!value) throw new UsageError(say('needValue', { option: key }));
       const saved = SETTINGS[key] === 'proxy' ? value : path.resolve(value);
       if (SETTINGS[key] === 'program' && !launchFor(saved, sys)) throw new UsageError(say('badPath', { path: saved }));
-      if (SETTINGS[key] === 'folder' && !isFolder(saved)) throw new UsageError(say('badDir', { path: saved }));
+      if (SETTINGS[key] === 'folder' && !isDirectory(saved)) throw new UsageError(say('badDir', { path: saved }));
       if (SETTINGS[key] === 'proxy' && !/^(?:https?|socks5h?):\/\/[^\s/]+\/?$/.test(saved)) throw new UsageError(say('badProxy'));
       setSetting(current, key, saved);
       writeJson(files.config, current);
@@ -306,31 +364,37 @@ class Commands {
    * includes a hash of the content, so installing the same thing twice changes
    * nothing and a running host is never edited in place.
    */
-  #copyHost() {
-    const source = path.join(PACKAGE_ROOT, 'src');
+  async #copyHost() {
+    const names = ['package.json', ...listFiles(path.join(PACKAGE_ROOT, 'src')).map((name) => path.join('src', name))];
     const hash = createHash('sha256');
-    const names = /** @type {string[]} */ (readdirSync(source, { recursive: true })).sort();
-    for (const name of names) {
-      const file = path.join(source, name);
-      if (statSync(file).isFile()) hash.update(name).update(readFileSync(file));
-    }
+    for (const name of names) hash.update(name).update(readFileSync(path.join(PACKAGE_ROOT, name)));
     const target = path.join(this.files.host, `${VERSION}-${hash.digest('hex').slice(0, 8)}`);
-    if (existsSync(path.join(target, 'package.json'))) return target;
+    if (names.every((name) => existsSync(path.join(target, name)))) return target;
 
     const staging = `${target}.${process.pid}.tmp`;
-    rmSync(staging, { recursive: true, force: true });
-    cpSync(source, path.join(staging, 'src'), { recursive: true });
-    cpSync(path.join(PACKAGE_ROOT, 'package.json'), path.join(staging, 'package.json'));
-    rmSync(target, { recursive: true, force: true });
+    for (const name of names) {
+      const file = path.join(staging, name);
+      ensureDir(path.dirname(file));
+      copyFileSync(path.join(PACKAGE_ROOT, name), file);
+    }
+    await rm(target, { recursive: true, force: true, maxRetries: 3 });
     renameSync(staging, target);
     return target;
   }
 
-  /** @param {string} current */
-  #removeOldHosts(current) {
-    for (const name of readdirSync(this.files.host)) {
-      const dir = path.join(this.files.host, name);
-      if (dir !== current) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  /**
+   * The browser may still be connected to the version before this one, which
+   * needs its files, so that one stays until the next update.
+   *
+   * @param {string} current
+   */
+  async #removeOldHosts(current) {
+    const others = this.#hostDirs()
+      .filter((dir) => dir !== current)
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    const previous = others.find((dir) => !dir.endsWith('.tmp'));
+    for (const dir of others) {
+      if (dir !== previous) await rm(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   }
 
@@ -373,11 +437,3 @@ function setSetting(config, key, value) {
   if (name) config[group] = { ...config[group], [name]: value };
   else config[group] = value;
 }
-
-const isFolder = (/** @type {string} */ dir) => {
-  try {
-    return statSync(dir).isDirectory();
-  } catch {
-    return false;
-  }
-};

@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { test } from 'node:test';
+import { describe, test as nodeTest } from 'node:test';
 import { VARIANTS, isRunning, startHost, until } from '../test-support/harness.js';
+
+// Every test has a folder and processes of its own.
+/** @type {[string, (t: import('node:test').TestContext) => Promise<void>][]} */
+const cases = [];
+const test = (/** @type {string} */ name, /** @type {(t: import('node:test').TestContext) => Promise<void>} */ run) => cases.push([name, run]);
 
 const variants = /** @type {import('../test-support/harness.js').Variant[]} */ (Object.keys(VARIANTS));
 
@@ -73,6 +78,18 @@ for (const variant of variants) {
     });
   }
 
+  test(`${variant}: the text cannot be a command, and half an emoji does no harm`, async (t) => {
+    const host = await startHost(t, variant);
+    assert.equal((await host.translate('/argcmd hi; touch X')).text, '</argcmd hi; touch X>');
+    assert.equal((await host.translate('a \ud83d b 👋 \udc00', { system: 'say \ud800' })).text, '<a \ufffd b 👋 \ufffd>');
+    assert.ok(!host.calls().some((call) => call.command));
+  });
+
+  test(`${variant}: an empty answer is a failure`, async (t) => {
+    const host = await startHost(t, variant, { mode: 'empty' });
+    assert.equal((await host.translate()).code, 'cli-error');
+  });
+
   test(`${variant}: gives up on a tool that goes silent`, async (t) => {
     const host = await startHost(t, variant, { mode: 'silent', limits: { idleMs: 1500 } });
     assert.equal((await host.translate()).code, 'timeout');
@@ -101,7 +118,7 @@ for (const variant of variants) {
     assert.equal((await host.next((reply) => reply.id === 'x')).code, 'cancelled');
     // Claude has a process per translation; the others keep theirs until we leave.
     if (variant !== 'claude') await host.host.shutdown();
-    await until(() => !isRunning(grandchild), 5000);
+    await until(() => !isRunning(grandchild), 10_000);
   });
 
   test(`${variant}: runs three at a time and keeps them apart`, async (t) => {
@@ -137,7 +154,7 @@ test('claude: does not trust a stream that never listed its tools', async (t) =>
 });
 
 test('a version too old to be used without tools', async (t) => {
-  for (const variant of /** @type {const} */ (['claude', 'codex', 'opencode 2'])) {
+  for (const variant of variants) {
     const host = await startHost(t, variant, { mode: 'old' });
     assert.equal((await host.status()).state, 'outdated', variant);
     assert.equal((await host.translate()).code, 'cli-outdated', variant);
@@ -173,7 +190,65 @@ test('codex: a cancelled turn is interrupted, not left running', async (t) => {
   await host.next((reply) => reply.type === 'delta');
   void host.host.handle({ type: 'cancel', id: 'x' });
   await host.next((reply) => reply.code === 'cancelled');
-  assert.ok(host.calls().some((call) => call.method === 'turn/interrupt'));
+  await until(() => host.calls().some((call) => call.method === 'turn/interrupt'));
+});
+
+test('codex: a call to a tool that does not exist ends the translation', async (t) => {
+  const host = await startHost(t, 'codex', { mode: 'raw-call' });
+  assert.equal((await host.translate()).code, 'cli-unsafe');
+  await until(() => host.calls().some((call) => call.method === 'turn/interrupt'));
+  assert.equal(host.calls().find((call) => call.method === 'thread/start').params.experimentalRawEvents, true);
+});
+
+test('codex: a turn that cannot be stopped does not take the others with it', async (t) => {
+  const host = await startHost(t, 'codex', { mode: 'slow' });
+  const send = (/** @type {string} */ id, /** @type {string} */ user) =>
+    void host.host.handle({ type: 'translate', id, engine: 'codex-cli', system: 's', user });
+  send('other', 'other');
+  await host.next((reply) => reply.id === 'other' && reply.type === 'delta');
+  send('stuck', 'stuck');
+  await until(() => host.calls().filter((call) => call.method === 'turn/start').length === 2);
+  void host.host.handle({ type: 'cancel', id: 'stuck' });
+  assert.equal((await host.next((reply) => reply.id === 'stuck')).code, 'cancelled');
+  // Two seconds later the server is given up, but only for new work.
+  await new Promise((resolve) => setTimeout(resolve, 2300));
+  assert.ok(!host.replies.some((reply) => reply.id === 'other' && reply.type === 'error'));
+  send('new', 'new');
+  await host.next((reply) => reply.id === 'new' && reply.type === 'delta');
+  assert.equal(host.calls().filter((call) => call.started).length, 2);
+});
+
+test('codex: cancelling does not wait for the server to start', async (t) => {
+  const host = await startHost(t, 'codex', { mode: 'slow-start' });
+  const started = Date.now();
+  void host.host.handle({ type: 'translate', id: 'x', engine: 'codex-cli', system: 's', user: 'u' });
+  await until(() => host.calls().some((call) => call.method === 'initialize'));
+  void host.host.handle({ type: 'cancel', id: 'x' });
+  assert.equal((await host.next((reply) => reply.id === 'x')).code, 'cancelled');
+  assert.ok(Date.now() - started < 2900);
+});
+
+test('claude: output held open by an escaped process does not matter', async (t) => {
+  const host = await startHost(t, 'claude', { mode: 'escape' });
+  const started = Date.now();
+  assert.equal((await host.translate()).code, 'cli-error');
+  assert.ok(Date.now() - started < 8000);
+});
+
+test('questions asked at once are answered once', async (t) => {
+  const claude = await startHost(t, 'claude');
+  const lists = await Promise.all(Array.from({ length: 60 }, () => claude.models()));
+  assert.ok(lists.every((list) => list.models.length === 1));
+  await Promise.all([claude.status(true), claude.status(true)]);
+  const count = (/** @type {string} */ word) => claude.calls().filter((call) => call.args?.includes(word)).length;
+  assert.deepEqual([count('--input-format'), count('auth'), count('--version')], [1, 1, 1]);
+
+  const codex = await startHost(t, 'codex');
+  await Promise.all([codex.status(), codex.models()]);
+  const opencode = await startHost(t, 'opencode 2');
+  await Promise.all([opencode.status(), opencode.models(), opencode.models()]);
+  assert.equal(codex.calls().filter((call) => call.started).length, 1);
+  assert.equal(opencode.calls().filter((call) => call.args?.[0] === 'acp').length, 1);
 });
 
 test('opencode 1: disables MCP servers, sets the prompt per request, deletes the session', async (t) => {
@@ -221,4 +296,8 @@ test('a CLI that is not there', async (t) => {
   const host = await startHost(t, 'claude', { config: { claude: { path: path.join(t.name, 'nothing') } } });
   assert.equal((await host.status()).state, 'not-installed');
   assert.equal((await host.translate()).code, 'cli-missing');
+});
+
+describe('engines', { concurrency: 6 }, () => {
+  for (const [name, run] of cases) nodeTest(name, run);
 });

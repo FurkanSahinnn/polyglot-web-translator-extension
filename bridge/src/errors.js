@@ -30,6 +30,9 @@ const SIGNED_OUT =
   /not logged in|logged out|please run \/login|(?:log|sign) ?in (?:again|required|to continue)|authentication[ _]?(?:required|failed|error)|unauthori[sz]ed|invalid (?:x-)?api[- ]key|invalid[ _]credentials|(?:token|session|login)[^.]{0,40}(?:expired|revoked|invalid)|refresh token/i;
 const LIMIT =
   /rate.?limit|(?:usage|session|weekly|spend(?:ing)?|free|quota|credit)[^.]{0,30}(?:limit|exceeded|exhausted|reached)|limit (?:reached|exceeded)|hit your[^.]{0,30}limit|too many requests|insufficient[ _](?:quota|credits?)|credit balance|out of credits/i;
+/** Too much text, not too much use. */
+const TOO_LONG = /(?:input|output|prompt|context)[- ](?:token|length|window|is)[^.]{0,40}(?:exceed|too (?:long|large)|limit)|maximum context|too many (?:input )?tokens/i;
+const PER_TIME = /rate.?limit|per (?:minute|hour|day)/i;
 const MODEL =
   /model[^.\n]{0,120}(?:not found|not exist|not (?:be )?(?:available|supported)|unavailable|unknown|invalid|no access)|(?:unknown|invalid|unsupported|unrecognized) model|model[_ ]not[_ ]found|issue with the selected model/i;
 const NETWORK =
@@ -49,7 +52,7 @@ export function classifyFailure(text, status) {
     if (status === 401) return 'cli-signed-out';
     if (status === 429 || status === 402) return 'rate-limited';
     if (status === 404) return 'model-unavailable';
-    if (LIMIT.test(message)) return 'rate-limited';
+    if (LIMIT.test(message) && (!TOO_LONG.test(message) || PER_TIME.test(message))) return 'rate-limited';
     if (MODEL.test(message)) return 'model-unavailable';
     if (SIGNED_OUT.test(message)) return 'cli-signed-out';
     if (!status && NETWORK.test(message)) return 'network';
@@ -62,7 +65,9 @@ export function classifyFailure(text, status) {
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]+/g;
-const SECRET = /\b(?:sk|pk|key|token|sess|ghp|eyJ)[-_A-Za-z0-9]{12,}(?:\.[-_A-Za-z0-9]+)*/g;
+/** Known prefixes, with a digit somewhere, so that `--skip-permissions` stays readable. */
+const SECRET =
+  /\b(?:(?:sk|pk|rk|key|token|sess|gh[a-z]|github_pat|glpat|xox[a-z])[-_]|AIza|ya29\.|AKIA|eyJ)(?=[-_.A-Za-z0-9]*\d)[-_A-Za-z0-9]{12,}(?:\.[-_A-Za-z0-9]+)*/g;
 
 /** One short line without terminal codes or anything shaped like a credential. */
 export function cleanDetail(/** @type {unknown} */ text) {

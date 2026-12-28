@@ -2,9 +2,9 @@ import { ENGINES, LIMITS, PROTOCOL_VERSION, VERSION } from './constants.js';
 import { ClaudeEngine } from './engines/claude.js';
 import { CodexEngine } from './engines/codex.js';
 import { OpencodeEngine } from './engines/opencode.js';
+import { abortable } from './abort.js';
 import { BridgeError, toBridgeError } from './errors.js';
 import { splitText } from './framing.js';
-import { killAll } from './process.js';
 import { parseRequest, requestId } from './validate.js';
 
 /** @param {import('./engines/engine.js').Context} context */
@@ -15,6 +15,19 @@ export function createEngines(context) {
     'opencode-cli': new OpencodeEngine(context)
   };
 }
+
+/**
+ * Put in front of every text. A tool may take a prompt that starts with `/` for
+ * a command: OpenCode 2 would run a user's command file, shell lines included,
+ * with the page's words as arguments. Leading blanks would be trimmed, and
+ * invisible characters may be, so this is a plain word; the extension marks
+ * where the text to translate begins.
+ */
+const TEXT_PREFIX = 'Request:\n\n';
+
+/** Half of an emoji, which some tools cannot read as JSON and then never answer. */
+const LONE_SURROGATE = /\p{Surrogate}/gu;
+const wellFormed = (/** @type {string} */ text) => text.replace(LONE_SURROGATE, '\ufffd');
 
 /** Lets a few jobs run at once and keeps the rest in order. */
 class Slots {
@@ -61,8 +74,10 @@ export class Host {
   #running = new Map();
   /** @type {Map<string, Slots>} */
   #slots = new Map();
-  /** @type {Map<string, { at: number, status: Promise<import('./engines/engine.js').EngineStatus> }>} */
+  /** @type {Map<string, { at: number, refreshing: boolean, status: Promise<import('./engines/engine.js').EngineStatus> }>} */
   #statuses = new Map();
+  /** @type {Map<string, Promise<import('./engines/engine.js').ModelList>>} Requests for models under way. */
+  #models = new Map();
 
   /**
    * @param {{
@@ -118,18 +133,30 @@ export class Host {
       const status = await this.#status(request.engine, request.refresh === true);
       this.send({ type: 'status', id, engine: request.engine, status });
     } else if (request.type === 'models') {
-      this.send({ type: 'models', id, ...(await this.engines[request.engine].models()) });
+      this.send({ type: 'models', id, ...(await this.#modelList(request.engine)) });
     } else {
       await this.#translate(request);
     }
+  }
+
+  /** @param {string} engine */
+  #modelList(engine) {
+    let list = this.#models.get(engine);
+    if (!list) {
+      list = this.engines[engine].models().finally(() => this.#models.delete(engine));
+      this.#models.set(engine, list);
+    }
+    return list;
   }
 
   /** @param {string} engine @param {boolean} refresh */
   #status(engine, refresh) {
     const cached = this.#statuses.get(engine);
     if (!refresh && cached && Date.now() - cached.at < this.limits.statusCacheMs) return cached.status;
-    const entry = { at: Date.now(), status: this.engines[engine].status(refresh) };
+    if (refresh && cached?.refreshing) return cached.status;
+    const entry = { at: Date.now(), refreshing: refresh, status: this.engines[engine].status(refresh) };
     this.#statuses.set(engine, entry);
+    entry.status.finally(() => (entry.refreshing = false));
     return entry.status;
   }
 
@@ -148,6 +175,9 @@ export class Host {
     let total;
     const started = Date.now();
     let sent = 0;
+    let blank = true;
+    /** @type {Promise<unknown> | undefined} */
+    let work;
     try {
       release = await /** @type {Slots} */ (this.#slots.get(engine)).take(controller.signal);
       const expire = (/** @type {string} */ detail) => controller.abort(new BridgeError('timeout', detail));
@@ -161,27 +191,32 @@ export class Host {
       total = setTimeout(() => expire('The translation took too long.'), this.limits.totalMs);
 
       const full = new BridgeError('cancelled', 'The answer is longer than the bridge passes on.');
-      const result = await this.engines[engine]
-        .translate({
-          model: request.model ?? '',
-          system: request.system,
-          user: request.user,
-          signal: controller.signal,
-          onActivity: touch,
-          onText: (text) => {
-            if (controller.signal.aborted || !text) return;
-            const kept = text.slice(0, this.limits.outputChars - sent);
-            sent += kept.length;
-            for (const piece of splitText(kept)) this.send({ type: 'delta', id, text: piece });
-            if (sent >= this.limits.outputChars) controller.abort(full);
-          }
-        })
-        .catch((error) => {
-          if (error === full) return { model: undefined, truncated: true };
-          throw error;
-        });
+      const running = this.engines[engine].translate({
+        model: request.model ?? '',
+        system: wellFormed(request.system),
+        user: TEXT_PREFIX + wellFormed(request.user),
+        signal: controller.signal,
+        onActivity: touch,
+        onText: (text) => {
+          if (controller.signal.aborted || !text) return;
+          const kept = text.slice(0, this.limits.outputChars - sent);
+          sent += kept.length;
+          blank &&= !kept.trim();
+          for (const piece of splitText(kept)) this.send({ type: 'delta', id, text: piece });
+          if (sent >= this.limits.outputChars) controller.abort(full);
+        }
+      });
+      work = running.catch(() => {});
+      // Whoever cancels does not wait for the engine to tidy up.
+      const result = await abortable(running, controller.signal).catch((error) => {
+        // The reason we stopped says more than what stopping led to.
+        const reason = controller.signal.aborted ? controller.signal.reason : error;
+        if (reason === full) return { model: undefined, truncated: true };
+        throw reason;
+      });
       // An answer that raced with a cancel is still a cancelled one.
       if (controller.signal.aborted && controller.signal.reason !== full) throw controller.signal.reason;
+      if (blank) throw new BridgeError('cli-error', 'The model returned an empty answer.');
       this.send({ type: 'done', id, ...(result.model ? { model: result.model } : {}), truncated: result.truncated });
       this.log('translated', { engine, ms: Date.now() - started, input: request.user.length, output: sent });
     } catch (error) {
@@ -192,7 +227,9 @@ export class Host {
       clearTimeout(idle);
       clearTimeout(total);
       this.#running.delete(id);
-      release?.();
+      // The place stays taken until its process or turn is really over.
+      if (work) void work.then(release);
+      else release?.();
     }
   }
 
@@ -205,6 +242,6 @@ export class Host {
     }
     const tidy = Promise.all(Object.values(this.engines).map((engine) => engine.stop().catch(() => {})));
     await Promise.race([tidy, new Promise((resolve) => setTimeout(resolve, 500))]);
-    await killAll();
+    await Promise.all(Object.values(this.engines).map((engine) => engine.kill()));
   }
 }

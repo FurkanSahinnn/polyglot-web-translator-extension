@@ -1,14 +1,17 @@
+import { abortable } from '../abort.js';
 import { VERSION } from '../constants.js';
 import { BridgeError, classifyFailure, unsafe } from '../errors.js';
 import { RpcError, RpcProcess } from '../rpc.js';
 import { WarmPool } from '../warm.js';
-import { Engine, abortable, interrupted, titleCase } from './engine.js';
+import { Engine, interrupted, titleCase } from './engine.js';
 
 /** Codex sends this twice, so it only sets the scene; the real prompt goes in developerInstructions. */
 const BASE_INSTRUCTIONS = 'You are a translation engine. Follow the developer instructions exactly.';
 
 /** Items that mean Codex is acting rather than answering. */
 const ACTION_ITEM = /command|exec|tool|file|patch|search|image|browser|agentTool|computer/i;
+/** The same in the model's own words, e.g. `function_call`. */
+const RAW_CALL = /_call$/;
 
 /**
  * @typedef {{
@@ -88,6 +91,8 @@ class CodexServer {
       dynamicTools: [],
       environments: [],
       ephemeral: true,
+      // Without these, a call to a tool that does not exist stays invisible.
+      experimentalRawEvents: true,
       sandbox: 'read-only',
       approvalPolicy: 'never',
       cwd: this.cwd,
@@ -180,15 +185,18 @@ export class CodexEngine extends Engine {
       } catch (error) {
         const failure = this.#explain(error);
         if (failure.code === 'cli-signed-out') this.pool.retire();
-        if (failure.code === 'cli-unsafe') server.stop();
         throw failure;
       }
-    });
+    }, job.signal);
   }
 
   /** @param {CodexServer} server @param {import('./engine.js').TranslateJob} job */
   async #turn(server, job) {
-    const thread = await abortable(server.startThread(job.system, job.model), job.signal);
+    const opening = server.startThread(job.system, job.model);
+    const thread = await abortable(opening, job.signal).catch((error) => {
+      opening.then(({ id }) => server.closeThread(id), () => {});
+      throw error;
+    });
     /** @type {(status: string) => void} */
     let finish = () => {};
     /** @type {(error: Error) => void} */
@@ -208,6 +216,9 @@ export class CodexEngine extends Engine {
         const item = params.item;
         if (method === 'item/started' && ACTION_ITEM.test(item?.type ?? '')) {
           fail(unsafe('Codex tried to use a tool.'));
+        } else if (method === 'rawResponseItem/completed') {
+          // Codex would refuse and ask the model again, over and over.
+          if (RAW_CALL.test(item?.type ?? '')) fail(unsafe('The model tried to use a tool.'));
         } else if (method === 'item/started' && item?.phase === 'commentary') {
           commentary.add(item.id);
         } else if (method === 'item/agentMessage/delta' && !commentary.has(params.itemId)) {
@@ -251,16 +262,17 @@ export class CodexEngine extends Engine {
 
   /**
    * End a turn nobody waits for, which would otherwise keep spending the user's
-   * plan. If it does not stop when asked, the whole server goes.
+   * plan. A server that does not react gets no new work, and ends with the
+   * translations it still has.
    *
    * @param {CodexServer} server @param {string} threadId @param {Promise<any>} started
    */
   async #interrupt(server, threadId, started) {
     try {
-      const { turn } = await started;
+      const { turn } = await abortable(started, AbortSignal.timeout(2000));
       await server.rpc.request('turn/interrupt', { threadId, turnId: turn.id }, 2000);
     } catch (error) {
-      if (!(error instanceof RpcError)) server.stop();
+      if (!(error instanceof RpcError)) await this.pool.retireServer(server);
     }
   }
 

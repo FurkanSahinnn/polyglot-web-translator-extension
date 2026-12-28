@@ -47,7 +47,7 @@ test('waiting translations can be cancelled, and there is an end to waiting', as
   assert.equal((await next((reply) => reply.id === 'three')).code, 'rate-limited');
   void host.handle({ type: 'cancel', id: 'two' });
   assert.equal((await next((reply) => reply.id === 'two')).code, 'cancelled');
-  assert.deepEqual(calls().filter((call) => call.user).map((call) => call.user), ['one'], 'two never started');
+  assert.deepEqual(calls().filter((call) => call.user).map((call) => call.user), ['Request:\n\none'], 'two never started');
   await until(() => replies.filter((reply) => reply.id === 'one').length === 3);
 });
 

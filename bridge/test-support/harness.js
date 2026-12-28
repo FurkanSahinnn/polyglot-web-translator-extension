@@ -36,13 +36,17 @@ export function readCalls(file) {
  */
 export async function startHost(t, variant, { mode = '', limits, config, env } = {}) {
   const { engine, cli, ...rest } = VARIANTS[variant];
+  /** @type {Host | undefined} */
+  let host;
+  // Before the folder is registered for removal, which then comes second.
+  t.after(() => host?.shutdown());
   const root = tempDir(t);
   const file = path.join(root, 'calls.jsonl');
   /** @type {any[]} */
   const replies = [];
   /** @type {Set<() => void>} */
   const watchers = new Set();
-  const host = new Host({
+  host = new Host({
     engines: createEngines({
       sys: {
         platform: process.platform,
@@ -62,7 +66,6 @@ export async function startHost(t, variant, { mode = '', limits, config, env } =
     log: () => {},
     limits
   });
-  t.after(() => host.shutdown());
 
   /** Wait for a reply. @param {(reply: any) => boolean} matches @returns {Promise<any>} */
   const next = (matches) =>
@@ -80,7 +83,7 @@ export async function startHost(t, variant, { mode = '', limits, config, env } =
   /** @param {object} request @returns {Promise<any>} The final reply, with all text. */
   const ask = async (request) => {
     const id = `t${++lastId}`;
-    void host.handle({ id, ...request });
+    void host?.handle({ id, ...request });
     const reply = await next((item) => item.id === id && item.type !== 'delta');
     return { ...reply, text: textOf(id) };
   };
@@ -89,7 +92,7 @@ export async function startHost(t, variant, { mode = '', limits, config, env } =
 
   await ask({ type: 'hello', protocol: 1, extensionVersion: '2.0.0' });
   return {
-    host,
+    host: /** @type {Host} */ (host),
     root,
     replies,
     next,

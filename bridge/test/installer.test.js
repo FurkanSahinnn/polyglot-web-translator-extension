@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { launcher } from '../src/cli/launcher.js';
 import { runCli } from '../src/cli/main.js';
 import { createSay, tables } from '../src/cli/text.js';
-import { VERSION } from '../src/constants.js';
+import { listFiles } from '../src/store.js';
 import { fakeCli, tempDir } from '../test-support/harness.js';
 
 const ID = 'abcdefghijklmnopabcdefghijklmnop';
@@ -23,15 +23,17 @@ function fakeRegistry() {
     if (verb === 'add') values.set(key, rest[rest.indexOf('/d') + 1]);
     else if (!values.has(key)) return { code: 1, stdout: '' };
     else if (verb === 'delete') values.delete(key);
-    // The label of the default value, as a Turkish Windows prints it.
-    return { code: 0, stdout: `\r\n${key}\r\n    (Varsayılan)    REG_SZ    ${values.get(key)}\r\n\r\n` };
+    // As a Turkish Windows prints it: another label, and letters lost to the code page.
+    const value = values.get(key)?.replace(/[^\x20-\x7e]/g, '\ufffd');
+    return { code: 0, stdout: `\r\n${key}\r\n    (Varsay\ufffdlan)    REG_SZ    ${value}\r\n\r\n` };
   };
   return { values, reg };
 }
 
 /** A user's computer in a temporary folder. @param {import('node:test').TestContext} t */
 function computer(t, platform = 'linux', env = {}) {
-  const home = tempDir(t);
+  const home = path.join(tempDir(t), 'Şahin Işık');
+  mkdirSync(home);
   const registry = fakeRegistry();
   /** @type {string[]} */
   const output = [];
@@ -112,11 +114,90 @@ test('installing again keeps earlier ids and changes nothing else', async (t) =>
   assert.equal(readdirSync(path.join(data, 'host')).length, 1);
 });
 
-test('an update removes the previous version', async (t) => {
+test('an update keeps the version a browser may still be running, and only that', async (t) => {
   const { data, run } = computer(t);
-  mkdirSync(path.join(data, 'host', '1.0.0-old'), { recursive: true });
   await run('install', '--extension-id', ID);
-  assert.deepEqual(readdirSync(path.join(data, 'host')).map((name) => name.split('-')[0]), [VERSION]);
+  const host = path.join(data, 'host');
+  const [current] = readdirSync(host);
+  ['1.0.0-00000001', '1.1.0-00000002', '1.2.0-00000003.42.tmp'].forEach((name, index) => {
+    mkdirSync(path.join(host, name));
+    utimesSync(path.join(host, name), 1000 + index, 1000 + index);
+  });
+  await run('install');
+  assert.deepEqual(readdirSync(host).sort(), ['1.1.0-00000002', current]);
+});
+
+test('a half-copied version is completed', async (t) => {
+  const { data, run } = computer(t);
+  await run('install', '--extension-id', ID);
+  const main = path.join(data, 'host', readdirSync(path.join(data, 'host'))[0], 'src', 'main.js');
+  rmSync(main);
+  await run('install');
+  assert.ok(existsSync(main));
+});
+
+test('one browser that cannot be changed does not stop the others', { skip: !unix }, async (t) => {
+  const { home, data, run } = computer(t);
+  const config = path.join(home, '.config');
+  mkdirSync(path.join(config, 'google-chrome'), { recursive: true });
+  writeFileSync(path.join(config, 'google-chrome', 'NativeMessagingHosts'), 'a file');
+  mkdirSync(path.join(config, 'chromium'));
+  symlinkSync('/nowhere/at/all', path.join(config, 'chromium', 'NativeMessagingHosts'));
+  mkdirSync(path.join(config, 'vivaldi'));
+  mkdirSync(path.join(home, 'elsewhere'));
+  symlinkSync(path.join(home, 'elsewhere'), path.join(config, 'vivaldi', 'NativeMessagingHosts'));
+
+  const installed = await run('install', '--extension-id', ID, '--firefox-id', ADDON);
+  assert.equal(installed.code, 1);
+  assert.match(installed.text, /Chrome, Brave: could not be changed/);
+  assert.match(installed.text, /Chromium: could not be changed/);
+  assert.match(installed.text, /Registered for: Vivaldi, Firefox/);
+  assert.ok(existsSync(path.join(home, 'elsewhere', `${HOST}.json`)));
+
+  assert.equal((await run('uninstall')).code, 0);
+  assert.deepEqual(readdirSync(path.join(home, 'elsewhere')), []);
+  assert.equal(existsSync(data), false);
+});
+
+test('uninstall touches nothing in a folder the bridge was never installed in', async (t) => {
+  const { home, sys, run } = computer(t);
+  await run('install', '--extension-id', ID);
+  const project = path.join(home, 'project');
+  sys.env.POLYGLOT_BRIDGE_HOME = project;
+  for (const name of ['work', 'logs', 'host']) {
+    mkdirSync(path.join(project, name), { recursive: true });
+    writeFileSync(path.join(project, name, 'mine.txt'), 'mine');
+  }
+  writeFileSync(path.join(project, 'config.json'), '{"mine":true}');
+  const before = listFiles(project);
+  assert.match((await run('uninstall')).text, /was not installed/);
+  assert.deepEqual(listFiles(project), before);
+  assert.ok(existsSync(path.join(home, '.config/google-chrome/NativeMessagingHosts', `${HOST}.json`)), 'the real installation stays');
+
+  await run('install', '--extension-id', ID);
+  await run('uninstall');
+  assert.deepEqual(listFiles(project), before, 'nor after installing into it');
+});
+
+test('uninstall removes the folders install made, but no others', async (t) => {
+  const { home, run } = computer(t);
+  await run('install', '--extension-id', ID, '--firefox-id', ADDON);
+  await run('install');
+  await run('uninstall');
+  assert.deepEqual(readdirSync(home), []);
+
+  mkdirSync(path.join(home, '.config', 'google-chrome'), { recursive: true });
+  await run('install', '--extension-id', ID);
+  await run('uninstall');
+  assert.deepEqual(readdirSync(path.join(home, '.config')), ['google-chrome']);
+});
+
+test('others cannot write into the data folder', { skip: !unix }, async (t) => {
+  const { data, run } = computer(t);
+  mkdirSync(data);
+  chmodSync(data, 0o777);
+  await run('install', '--extension-id', ID);
+  assert.equal(statSync(data).mode & 0o777, 0o700);
 });
 
 test('files of other programs are left alone', async (t) => {
@@ -139,13 +220,9 @@ test('uninstall leaves nothing behind and can be repeated', async (t) => {
   await run('install', '--extension-id', ID, '--firefox-id', ADDON);
   await run('config', 'set', 'proxy', 'http://127.0.0.1:8080');
   assert.match((await run('uninstall')).text, /has been removed/);
-  assert.deepEqual(filesIn(home), []);
+  assert.deepEqual(listFiles(home), []);
   assert.match((await run('uninstall')).text, /was not installed/);
 });
-
-function filesIn(/** @type {string} */ dir) {
-  return /** @type {string[]} */ (readdirSync(dir, { recursive: true })).filter((name) => statSync(path.join(dir, name)).isFile());
-}
 
 test('mistakes are explained and change nothing', async (t) => {
   const { home, run } = computer(t);
@@ -166,7 +243,7 @@ test('mistakes are explained and change nothing', async (t) => {
   ]) {
     assert.equal((await run(...args)).code, 2, args.join(' '));
   }
-  assert.deepEqual(filesIn(home), []);
+  assert.deepEqual(listFiles(home), []);
 });
 
 test('sudo is refused, a real root user is not', async (t) => {
@@ -227,6 +304,18 @@ test('the launcher finds another Node when its own is gone', { skip: !unix }, as
   assert.match((await run('doctor')).text, /Starts and answers/);
 });
 
+test('the launcher does not depend on the folder fnm makes for a terminal', { skip: !unix }, (t) => {
+  const home = tempDir(t);
+  mkdirSync(path.join(home, 'fnm', 'v22'), { recursive: true });
+  mkdirSync(path.join(home, 'fnm_multishells'));
+  writeFileSync(path.join(home, 'fnm', 'v22', 'node'), '');
+  symlinkSync(path.join(home, 'fnm', 'v22'), path.join(home, 'fnm_multishells', '1'));
+  const sys = { platform: 'linux', home, env: {}, execPath: path.join(home, 'fnm_multishells', '1', 'node') };
+  const { content } = launcher(sys, '/data/host/2-x', '/data');
+  assert.ok(content.includes(`'${realpathSync(sys.execPath)}'`));
+  assert.doesNotMatch(content, /multishells/);
+});
+
 test('the windows launcher copes with difficult names', () => {
   const windows = (/** @type {string} */ execPath) =>
     launcher({ platform: 'win32', home: '', execPath, env: { LOCALAPPDATA: 'C:\\Users\\Şahin\\AppData\\Local' } }, '/data/host/2-x', '/data').content;
@@ -235,7 +324,7 @@ test('the windows launcher copes with difficult names', () => {
   assert.doesNotMatch(own, /chcp/);
   assert.match(own, /"%NODE%" "%~dp0host\\2-x\\src\\main\.js" %\*\r\n$/);
   const odd = windows('D:\\ışık 100%\\node.exe');
-  assert.match(odd, /chcp 65001/);
+  assert.match(odd, /chcp\.com 65001/);
   assert.match(odd, /100%%\\node\.exe/);
 });
 

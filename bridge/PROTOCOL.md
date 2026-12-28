@@ -13,6 +13,10 @@ native-endian length followed by UTF-8 JSON. Types live in `src/shared/bridge-pr
 - `hello` comes first. A protocol number the host does not support is answered with
   `error: unsupported-protocol`.
 - Host to browser messages stay under 1 MB (the browser's limit); `delta.text` is capped at 256 KB.
+- A `translate` that yields no text ends with `error: cli-error`, never with an empty `done`.
+- The host puts `Request:` and a blank line in front of `user`, so that no tool can take the text for
+  one of its commands. `user` should therefore say itself where the text to translate begins and ends.
+  Unpaired surrogates in `user` and `system` become U+FFFD.
 - When stdin closes, the host stops every process it started and exits.
 
 ## Requests and replies

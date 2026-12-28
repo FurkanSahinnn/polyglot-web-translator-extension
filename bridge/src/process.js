@@ -5,6 +5,8 @@ import { LIMITS } from './constants.js';
 
 const windows = process.platform === 'win32';
 const STDERR_TAIL = 4096;
+/** How long output may still arrive after a process has ended. */
+const DRAIN_MS = 500;
 /** A single line longer than this is dropped; no CLI message we need comes close. */
 const MAX_LINE = 8 * 1024 * 1024;
 
@@ -28,9 +30,10 @@ export class ManagedProcess {
   closed;
   /** @type {NodeJS.Timeout | undefined} */
   #killTimer;
+  #stopping = false;
 
   /**
-   * @param {{ command: string, args: string[], cwd: string, env: Record<string, string | undefined> }} launch
+   * @param {{ command: string, args: string[], cwd: string, env: Record<string, string | undefined>, owner?: object }} launch
    * @param {(line: string) => void} onLine Called for each complete line on stdout.
    */
   constructor(launch, onLine) {
@@ -43,6 +46,7 @@ export class ManagedProcess {
       stdio: ['pipe', 'pipe', 'pipe']
     });
     this.child = child;
+    this.owner = launch.owner;
     running.add(this);
 
     child.stdin.on('error', () => {}); // The process may close its input first.
@@ -55,8 +59,11 @@ export class ManagedProcess {
     });
 
     this.closed = new Promise((resolve) => {
+      /** @type {NodeJS.Timeout | undefined} */
+      let drainTimer;
       const finish = () => {
         clearTimeout(this.#killTimer);
+        clearTimeout(drainTimer);
         running.delete(this);
         resolve();
       };
@@ -72,13 +79,20 @@ export class ManagedProcess {
         // Whatever it left behind goes too. This also closes pipes that a
         // grandchild inherited, which would otherwise delay 'close'.
         if (!windows) this.#signal('SIGKILL');
+        // One that left the group can hold the pipes open for as long as it likes.
+        drainTimer = setTimeout(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          finish();
+        }, DRAIN_MS);
       });
       child.once('close', finish);
     });
   }
 
+  /** Whether it can still be given work. False as soon as it was told to stop. */
   get alive() {
-    return this.exitCode === undefined;
+    return this.exitCode === undefined && !this.#stopping;
   }
 
   /** @param {string} text */
@@ -93,7 +107,8 @@ export class ManagedProcess {
 
   /** Ask the whole tree to stop, then insist. */
   kill() {
-    if (!this.alive || this.#killTimer) return;
+    if (!this.alive) return;
+    this.#stopping = true;
     this.#signal('SIGTERM');
     this.#killTimer = setTimeout(() => this.#signal('SIGKILL'), LIMITS.killGraceMs);
   }
@@ -104,9 +119,9 @@ export class ManagedProcess {
   }
 }
 
-/** Stop everything this host started. Resolves once it is gone, or after a second and a half. */
-export async function killAll() {
-  const all = [...running];
+/** Stop everything `owner` started. Resolves once it is gone, or after a second and a half. */
+export async function killAll(/** @type {object} */ owner) {
+  const all = [...running].filter((item) => item.owner === owner);
   all.forEach((item) => item.kill());
   await Promise.race([
     Promise.all(all.map((item) => item.closed)),
@@ -166,7 +181,7 @@ export function readLines(stream, onLine) {
 /**
  * Run a short command to completion.
  *
- * @param {{ command: string, args: string[], cwd: string, env: Record<string, string | undefined> }} launch
+ * @param {{ command: string, args: string[], cwd: string, env: Record<string, string | undefined>, owner?: object }} launch
  * @returns {Promise<{ code: number | null, stdout: string, stderr: string, timedOut: boolean, error?: NodeJS.ErrnoException }>}
  */
 export async function run(launch, timeoutMs = 15_000) {
