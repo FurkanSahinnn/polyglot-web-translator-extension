@@ -37,17 +37,17 @@ Extended AI provider support and improved translation UI.
 
 User experience improvements and additional features.
 
-- [x] Inline popup with React + Shadow DOM
-- [x] Keyboard shortcuts (Ctrl+Shift+T / Cmd+Shift+T)
+- [x] Translation card on the page (Shadow DOM; plain DOM instead of React since 2.0.0)
+- [x] Keyboard shortcut (Alt+Shift+Y)
 - [x] Context menu translation
 - [x] Copy to clipboard
 - [x] Dark/Light/Auto theme support
 - [x] Internationalization (English/Turkish UI)
 - [x] Firefox compatibility
 - [x] Privacy policy & terms
-- [x] Side panel (Chrome only)
+- [x] Side panel (Chrome/Edge) and sidebar (Firefox)
 - [x] Translation history
-- [x] Floating button trigger (`src/content/FloatingButton.tsx`, toggle in Settings)
+- [x] Floating button trigger (`src/content/trigger-button.ts`, toggle in Settings)
 
 ---
 
@@ -61,6 +61,19 @@ Final polish and store submissions.
 - [ ] Chrome Web Store submission
 - [ ] Firefox Add-ons submission
 - [ ] Edge Add-ons submission
+
+---
+
+## 🔄 Phase 5: Tools on This Computer (In Progress)
+
+Translating with the user's own AI tools instead of an API key.
+
+- [x] Claude Code, Codex and OpenCode as providers
+- [x] The bridge that connects the browser to them (`bridge/`)
+- [x] Guided setup for a local tool or an API key
+- [x] Translations appear while they are written, and can be cancelled
+- [x] Automated tests, including end to end in Chromium
+- [ ] Bridge published on npm (before the extension, see the Contributing Guide)
 
 ---
 
@@ -88,7 +101,8 @@ Ideas for future versions:
 | 0.2.0 | Phase 2 | ✅ Complete |
 | 0.3.0 | Phase 3 | ✅ Complete |
 | 1.0.0 | Phase 4 | 🔄 In Progress |
+| 2.0.0 | Phase 5 | 🔄 In Progress |
 
 ---
 
-> **Note**: For contributing to any of these features, please check the [Contributing Guide](docs/CONTRIBUTING.md) and open an issue to discuss before starting work. Release and store-submission steps for Phase 4 live in the [Runbook](docs/RUNBOOK.md).
+> **Note**: For contributing to any of these features, please check the [Contributing Guide](CONTRIBUTING.md) and open an issue to discuss before starting work. Release and store-submission steps for Phase 4 are in its [Release section](CONTRIBUTING.md#release).

@@ -113,7 +113,7 @@ describe('translate port', () => {
     mockFetch(answer());
     expect((await openTranslatePort(fake, request, sender).finished).success).toBe(true);
     expect(history(fake)).toHaveLength(0);
-    expect(broadcasts(fake).filter(({ type }) => type === 'TRANSLATION_BROADCAST')).toHaveLength(1);
+    expect(broadcasts(fake).filter((message) => (message as { type?: string }).type === 'TRANSLATION_BROADCAST')).toHaveLength(1);
   });
 
   it('keeps nothing from an incognito popup, which has no tab', async () => {
