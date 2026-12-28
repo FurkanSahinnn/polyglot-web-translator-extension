@@ -46,7 +46,8 @@ class Connection {
 }
 
 const CODE_MAP: Record<BridgeErrorCode, TranslationErrorCode> = {
-  'bad-request': 'bridge-error',
+  // About one request; the bridge itself still works for the others.
+  'bad-request': 'provider-error',
   'unsupported-protocol': 'bridge-outdated',
   'cli-missing': 'cli-missing',
   'cli-signed-out': 'cli-signed-out',
@@ -59,7 +60,7 @@ const CODE_MAP: Record<BridgeErrorCode, TranslationErrorCode> = {
   refused: 'refused',
   cancelled: 'cancelled',
   'cli-error': 'provider-error',
-  internal: 'bridge-error'
+  internal: 'provider-error'
 };
 
 /** Browsers explain a refused or lost host only in prose. Chrome's wording, then Firefox's. */

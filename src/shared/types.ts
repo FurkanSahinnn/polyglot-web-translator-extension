@@ -209,15 +209,6 @@ export interface AnthropicModelResponse {
 }
 
 /**
- * Extension storage structure
- */
-export interface ExtensionStorage {
-  apiKeys: ApiKeys;
-  preferences: UserPreferences;
-  history: HistoryEntry[];
-}
-
-/**
  * Message types for chrome.runtime.sendMessage.
  *
  * Translations do NOT go through sendMessage: they stream over a port, see
@@ -226,6 +217,8 @@ export interface ExtensionStorage {
 export type MessageType =
   /** worker -> pages: a translation finished. TranslationBroadcastPayload */
   | 'TRANSLATION_BROADCAST'
+  /** worker -> pages: a web page's translation began or ended. PageTranslationPayload */
+  | 'PAGE_TRANSLATION'
   /** worker -> content scripts: PublicPreferences changed. PublicSettings */
   | 'PUBLIC_SETTINGS_CHANGED'
   /** content -> worker, answers PublicSettings. Never contains keys. */
@@ -311,9 +304,15 @@ export type TranslationErrorCode =
   | 'too-long'
   | 'no-api-key'
   | 'auth'
+  /** The provider said no for a reason other than the key itself: region, permissions. */
+  | 'forbidden'
+  /** The account has nothing left to spend; waiting does not help. */
+  | 'no-credit'
   | 'no-model'
   | 'model-unavailable'
   | 'rate-limited'
+  /** Our own cap, which protects the user from a page or a loop gone wrong. */
+  | 'too-many-requests'
   | 'network'
   | 'timeout'
   | 'refused'
@@ -365,6 +364,17 @@ export interface ShowTranslationUiPayload {
   text: string;
 }
 
+/** Lets the side panel show that something is on its way when the page shows no card. */
+export interface PageTranslationPayload {
+  id: string;
+  /** Ignore other windows' messages, as with TranslationBroadcastPayload. */
+  windowId?: number;
+  running: boolean;
+  provider: ProviderType;
+  targetLang: string;
+  startedAt: number;
+}
+
 /**
  * Broadcast sent to the side panel whenever a translation completes.
  */
@@ -378,7 +388,7 @@ export interface TranslationBroadcastPayload {
   windowId?: number;
 }
 
-/** Content scripts always get their own window; pages have to name one. */
+/** The panel opens in this window; undefined asks for nothing. */
 export interface OpenSidePanelPayload {
   windowId?: number;
 }
@@ -404,9 +414,6 @@ export interface ModelCheckResult {
   error?: string;
   errorCode?: TranslationErrorCode;
 }
-
-/** How far a provider has got towards being usable. */
-export type ConnectionStatus = 'empty' | 'checking' | 'valid' | 'invalid';
 
 /**
  * Cached verification results, so reopening Settings does not re-run a paid

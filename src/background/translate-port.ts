@@ -6,7 +6,7 @@ import {
   type TranslatePortRequest
 } from '@/shared/translate-client';
 import { cancelled } from './failure';
-import { isOwnSender, resolveOrigin } from './sender';
+import { isExtensionPage, isOwnSender, resolveOrigin } from './sender';
 import { translate } from './translate';
 
 export function serveTranslatePort(port: chrome.runtime.Port): void {
@@ -34,7 +34,13 @@ export function serveTranslatePort(port: chrome.runtime.Port): void {
     if (message?.type !== 'start' || started) return;
     started = true;
 
-    void translate(message.payload, {
+    // A content script runs next to an untrusted page and only ever needs to say
+    // what was selected; which account pays for it is not its decision.
+    const fromWebPage = !isExtensionPage(port.sender);
+    const request = fromWebPage ? { text: message.payload?.text } : message.payload;
+
+    void translate(request, {
+      fromWebPage,
       origin: resolveOrigin(port.sender),
       signal: controller.signal,
       onProgress: (text) => send({ type: 'progress', text })

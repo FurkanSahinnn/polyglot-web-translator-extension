@@ -38,16 +38,15 @@ const PUBLIC_HANDLERS: Partial<Record<MessageType, Handler>> = {
   OPEN_OPTIONS_PAGE: () => {
     chrome.runtime.openOptionsPage();
     return { success: true };
-  },
-
-  // Runs synchronously up to the browser call, which needs the sender's click.
-  OPEN_SIDE_PANEL: async (payload, sender) => {
-    const { windowId } = (payload ?? {}) as OpenSidePanelPayload;
-    return { success: await openSidePanel(sender.tab?.windowId ?? windowId) };
   }
 };
 
 const PAGE_HANDLERS: Partial<Record<MessageType, Handler>> = {
+  // Runs synchronously up to the browser call, which needs the sender's click.
+  OPEN_SIDE_PANEL: async (payload) => {
+    const { windowId } = (payload ?? {}) as OpenSidePanelPayload;
+    return { success: await openSidePanel(windowId) };
+  },
   VALIDATE_API_KEY: (payload) => checkKey(payload as { provider: ApiProviderType; apiKey: string }),
   VALIDATE_MODEL: (payload) => checkModel(payload as ValidateModelPayload),
   GET_LOCAL_STATUS: (payload) =>
@@ -92,7 +91,7 @@ async function checkKey(request: {
     return { valid: false, errorCode: 'unknown', error: 'Unknown provider.' };
   }
   if (!takeRequest('check-key', request.provider)) {
-    return { valid: false, errorCode: 'rate-limited', error: 'Too many key checks in one minute.' };
+    return { valid: false, errorCode: 'too-many-requests', error: 'Too many key checks in one minute.' };
   }
   return validateApiKey(request.provider, String(request.apiKey ?? '').trim());
 }
@@ -107,7 +106,7 @@ async function checkModel(request: ValidateModelPayload): Promise<ModelCheckResu
     return { ok: false, errorCode: 'unknown', error: 'Unknown provider.' };
   }
   if (!takeRequest('probe-model', provider)) {
-    return { ok: false, errorCode: 'rate-limited', error: 'Too many model checks in one minute.' };
+    return { ok: false, errorCode: 'too-many-requests', error: 'Too many model checks in one minute.' };
   }
 
   const local = isLocalProvider(provider);

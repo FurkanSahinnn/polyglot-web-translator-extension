@@ -46,6 +46,23 @@ async function open(
 const showHistory = () => fireEvent.click(screen.getByRole('tab', { name: 'History' }));
 const cards = () => screen.queryAllByRole('article').map((card) => card.textContent ?? '');
 
+describe('side panel: a translation on the page', () => {
+  it('shows that one is running, only for this window and until it ends', async () => {
+    const { broadcast, window } = await open();
+    const say = (running: boolean, windowId = window.id) =>
+      broadcast({
+        type: 'PAGE_TRANSLATION',
+        payload: { id: 'a', windowId, running, provider: 'codex-cli', targetLang: 'tr', startedAt: Date.now() }
+      });
+    await say(true, 99);
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+    await say(true);
+    expect(document.querySelector('[aria-busy="true"]')?.textContent).toContain('Codex');
+    await say(false);
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+});
+
 describe('side panel: connection to the worker', () => {
   it('names its window at once and reconnects after the worker slept', async () => {
     const { panelPorts } = await open();

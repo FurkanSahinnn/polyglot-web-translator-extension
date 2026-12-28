@@ -209,7 +209,7 @@ export const en = {
     // Preferences
     translationTitle: 'Translation',
     defaultProvider: 'Translate with',
-    defaultProviderHint: 'Used for everything you translate, unless you pick another provider in the popup.',
+    defaultProviderHint: 'Used for everything you translate. Picking another one in the popup or side panel changes this too.',
     defaultProviderBroken: 'This provider isn’t ready, so translations will fail. Set it up under Providers.',
     optionNotReady: '{provider} (not ready)',
     targetLanguage: 'Translate into',
@@ -360,8 +360,6 @@ export const en = {
     sourceLabel: 'Original',
     translationLabel: 'Translation',
     translating: 'Translating…',
-    translationError: 'Translation failed',
-    connectionError: 'Could not reach the translation service',
     retry: 'Try again',
     showMore: 'Show full text',
     showLess: 'Show less',

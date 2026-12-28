@@ -16,7 +16,8 @@ import {
   DEFAULT_PREFERENCES,
   MAX_HISTORY_ENTRIES,
   STORAGE_KEYS,
-  isProviderType
+  isProviderType,
+  isTargetLanguage
 } from './constants';
 import type {
   ApiKeys,
@@ -77,7 +78,9 @@ export function normalizePreferences(stored: unknown): UserPreferences {
     defaultProvider: isProviderType(raw.defaultProvider)
       ? raw.defaultProvider
       : DEFAULT_PREFERENCES.defaultProvider,
-    defaultTargetLang: raw.defaultTargetLang || DEFAULT_PREFERENCES.defaultTargetLang,
+    defaultTargetLang: isTargetLanguage(raw.defaultTargetLang)
+      ? raw.defaultTargetLang
+      : DEFAULT_PREFERENCES.defaultTargetLang,
     theme: raw.theme ?? DEFAULT_PREFERENCES.theme,
     language: raw.language === 'tr' ? 'tr' : raw.language === 'en' ? 'en' : DEFAULT_PREFERENCES.language,
     displayMode: raw.displayMode ?? DEFAULT_PREFERENCES.displayMode,

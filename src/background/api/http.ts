@@ -55,10 +55,18 @@ function codeForStatus(status: number, body: ApiErrorBody): TranslationErrorCode
   if (body.code === 'model_not_found' || /not a valid model/i.test(body.message)) {
     return 'model-unavailable';
   }
-  if (status === 401 || status === 403) return 'auth';
+  // Anthropic reports an empty balance as a plain 400.
+  if (
+    status === 402 ||
+    body.code === 'insufficient_quota' ||
+    /credit balance is too low/i.test(body.message)
+  ) {
+    return 'no-credit';
+  }
+  if (status === 401) return 'auth';
+  if (status === 403) return 'forbidden';
   if (status === 404) return 'model-unavailable';
-  // 402: out of credit. Like a quota, it needs waiting, topping up or switching.
-  if (status === 429 || status === 402) return 'rate-limited';
+  if (status === 429) return 'rate-limited';
   return 'provider-error';
 }
 
@@ -71,7 +79,7 @@ export function httpFailure(
   const code = codeForStatus(status, body);
   // An exhausted quota is also a 429, but no short wait brings it back.
   const retryable =
-    (status === 429 && body.code !== 'insufficient_quota') || status === 408 || status >= 500;
+    (status === 429 && code !== 'no-credit') || status === 408 || status >= 500;
 
   return new TranslationFailure(
     code,

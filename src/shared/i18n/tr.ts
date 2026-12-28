@@ -111,7 +111,7 @@ export const tr: TranslationKeys = {
     nothingReadyText: 'Çeviriye başlamak için aşağıdaki sağlayıcılardan birini kur.',
     defaultNotReadyTitle: 'Varsayılan sağlayıcın {provider} hazır değil',
     defaultNotReadyText: 'Sorun giderilene veya başka bir varsayılan seçene kadar çeviriler başarısız olur.',
-    useInstead: 'Yerine {provider} kullan',
+    useInstead: 'Bunun yerine {provider} kullan',
 
     // Provider state, in a few words
     statusReady: 'Hazır',
@@ -165,7 +165,7 @@ export const tr: TranslationKeys = {
     modeAuto: 'Otomatik',
     modeManual: 'Ben seçerim',
     modeAutoHint:
-      'Polyglot hızlı bir model seçip dener. Bu model kaldırılırsa Ayarlar bir sonraki açılışında başka bir modele geçer ve bunu burada belirtir.',
+      'Polyglot hızlı bir model seçip dener. Bu model kaldırılırsa Ayarlar bir sonraki açıldığında başka bir modele geçer ve bunu burada belirtir.',
     modeManualHint:
       'Yalnızca bu model kullanılır. Kaldırılırsa sen başka bir model seçene kadar çeviriler başarısız olur.',
     modelFilter: 'Model ara',
@@ -212,7 +212,7 @@ export const tr: TranslationKeys = {
     // Preferences
     translationTitle: 'Çeviri',
     defaultProvider: 'Çeviriyi yapan',
-    defaultProviderHint: 'Açılır pencerede başka bir sağlayıcı seçmedikçe tüm çevirilerde bu kullanılır.',
+    defaultProviderHint: 'Tüm çevirilerde bu kullanılır. Açılır pencerede veya yan panelde başka birini seçersen burası da değişir.',
     defaultProviderBroken: 'Bu sağlayıcı hazır değil, çeviriler başarısız olur. Sağlayıcılar sekmesinden kurabilirsin.',
     optionNotReady: '{provider} (hazır değil)',
     targetLanguage: 'Şu dile çevir',
@@ -362,8 +362,6 @@ export const tr: TranslationKeys = {
     sourceLabel: 'Özgün metin',
     translationLabel: 'Çeviri',
     translating: 'Çevriliyor…',
-    translationError: 'Çeviri başarısız',
-    connectionError: 'Çeviri servisine ulaşılamadı',
     retry: 'Tekrar dene',
     showMore: 'Tam metni göster',
     showLess: 'Daha az göster',

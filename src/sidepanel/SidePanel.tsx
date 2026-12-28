@@ -11,6 +11,7 @@ import { HistoryView } from './HistoryView';
 import { TabPanel, Tabs } from './Tabs';
 import { TranslateView } from './TranslateView';
 import { useHistory } from './useHistory';
+import { usePageTranslation } from './usePageTranslation';
 import { usePanelPort } from './usePanelPort';
 
 type Tab = 'translate' | 'history';
@@ -21,6 +22,7 @@ export default function SidePanel() {
   const currentWindow = useCurrentWindow();
   usePanelPort(currentWindow?.id);
   const history = useHistory(currentWindow?.id);
+  const pageTranslation = usePageTranslation(currentWindow?.id);
   const translator = useTranslator('sidepanel');
   const { settings, state, inputRef, draft } = translator;
   const { t } = settings;
@@ -33,11 +35,12 @@ export default function SidePanel() {
   };
 
   const { latest, latestIsNew } = history;
+  const active = state.phase === 'running' ? state.job.provider : pageTranslation?.provider;
   const announcement =
-    state.phase === 'running'
+    active
       ? {
           text: interpolate(t.translator.translating, {
-            provider: PROVIDERS[state.job.provider].displayName
+            provider: PROVIDERS[active].displayName
           })
         }
       : latest && latestIsNew
@@ -63,7 +66,7 @@ export default function SidePanel() {
       ) : (
         <main className="flex min-h-0 flex-1 flex-col">
           <TabPanel id="translate" open={tab}>
-            <TranslateView translator={translator} latest={latest} />
+            <TranslateView translator={translator} latest={latest} pageTranslation={pageTranslation} />
           </TabPanel>
           <TabPanel id="history" open={tab}>
             <HistoryView

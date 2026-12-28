@@ -22,6 +22,8 @@ import { TranslationFailure, toFailure } from '../failure';
 import { bridgeVersion, disconnectBridge, queryEngineModels, queryEngineStatus } from './client';
 
 const FRESH_MS = 5 * 60_000;
+/** A problem is trusted only briefly: the user is probably fixing it right now. */
+const PROBLEM_FRESH_MS = 10_000;
 
 const BRIDGE_STATE: Partial<Record<TranslationErrorCode, BridgeState>> = {
   'bridge-permission': 'permission-needed',
@@ -61,9 +63,12 @@ async function loadStatus(refresh: boolean): Promise<LocalStatusSnapshot> {
   }
   // "Permission needed" is wrong by now, however recently it was written.
   const usable = cached && cached.bridge !== 'permission-needed';
-  if (!refresh && usable && Date.now() - cached.checkedAt < FRESH_MS) return cached;
+  const allReady = usable && LOCAL_PROVIDER_IDS.every((id) => cached.engines[id]?.state === 'ready');
+  const freshFor = allReady ? FRESH_MS : PROBLEM_FRESH_MS;
+  if (!refresh && usable && Date.now() - cached.checkedAt < freshFor) return cached;
 
-  return writeLocalStatus(await queryStatus(refresh));
+  // The host has a cache of its own, which must not repeat the problem either.
+  return writeLocalStatus(await queryStatus(refresh || !allReady));
 }
 
 async function queryStatus(refresh: boolean): Promise<LocalStatusSnapshot> {

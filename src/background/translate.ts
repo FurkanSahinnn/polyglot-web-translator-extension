@@ -1,12 +1,13 @@
 /** Answers a translation request: settings, the translation itself, and its records. */
 
 import { runtime } from '@/shared/browser-api';
-import { MAX_SELECTION_LENGTH, isLocalProvider, isProviderType } from '@/shared/constants';
+import { MAX_SELECTION_LENGTH, isLocalProvider, isProviderType, isTargetLanguage } from '@/shared/constants';
 import { reportError } from '@/shared/logger';
 import { appendHistory, readApiKeys, readPreferences, updateProviderCheck } from '@/shared/store';
 import type {
   ExtensionMessage,
   HistoryEntry,
+  PageTranslationPayload,
   ProviderType,
   TranslateRequest,
   TranslationBroadcastPayload,
@@ -21,6 +22,8 @@ import { runTranslation, type FinishedTranslation } from './run-translation';
 import type { RequestOrigin } from './sender';
 
 export interface TranslateContext {
+  /** Asked for on a web page, so the side panel may have to show that it is running. */
+  fromWebPage: boolean;
   origin: Promise<RequestOrigin>;
   signal: AbortSignal;
   onProgress: (text: string) => void;
@@ -32,17 +35,24 @@ export async function translate(
   context: TranslateContext
 ): Promise<TranslationResponsePayload> {
   let provider: ProviderType | undefined;
+  let announceEnd: (() => void) | undefined;
 
   try {
     const text = readText(request);
     const preferences = await readPreferences();
     provider = isProviderType(request.provider) ? request.provider : preferences.defaultProvider;
     if (!takeRequest('translate')) {
-      throw new TranslationFailure('rate-limited', 'More than 30 translations in one minute.');
+      throw new TranslationFailure('too-many-requests', 'More than 30 translations in one minute.');
     }
 
-    const targetLang = request.targetLang || preferences.defaultTargetLang;
+    // It ends up in the prompt, so only languages we offer.
+    const targetLang = isTargetLanguage(request.targetLang)
+      ? request.targetLang
+      : preferences.defaultTargetLang;
     const model = request.model || preferences.selectedModels[provider] || '';
+    if (context.fromWebPage) {
+      announceEnd = announcePageTranslation(provider, targetLang, await context.origin);
+    }
     const output = await translateAndLearn(provider, model, {
       text,
       targetLang,
@@ -83,7 +93,31 @@ export async function translate(
     if (!(error instanceof TranslationFailure)) reportError('translate', error);
     const failure = toFailure(error);
     return { success: false, provider, errorCode: failure.code, error: failure.message };
+  } finally {
+    announceEnd?.();
   }
+}
+
+/** Says that it runs; the returned function says that it is over, however it went. */
+function announcePageTranslation(
+  provider: ProviderType,
+  targetLang: string,
+  origin: RequestOrigin
+): () => void {
+  const base = {
+    id: generateId(),
+    windowId: origin.windowId,
+    provider,
+    targetLang,
+    startedAt: Date.now()
+  };
+  const say = (running: boolean) =>
+    runtime.broadcast({
+      type: 'PAGE_TRANSLATION',
+      payload: { ...base, running }
+    } satisfies ExtensionMessage<PageTranslationPayload>);
+  say(true);
+  return () => say(false);
 }
 
 function readText(request: TranslateRequest): string {

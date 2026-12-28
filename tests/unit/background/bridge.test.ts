@@ -117,6 +117,18 @@ describe('status', () => {
     expect(stored(fake).bridge).toBe('ready');
   });
 
+  it('looks again soon after a problem, past the host’s own cache', async () => {
+    let host!: ReturnType<typeof installNativeHost>;
+    const localStatus = {
+      bridge: 'ready',
+      engines: { 'claude-cli': { state: 'signed-out' } },
+      checkedAt: Date.now() - 15_000
+    };
+    const fake = await startWorker({ localStatus }, (f) => (host = installNativeHost(f, readyHost)));
+    expect((await status(fake)).engines['claude-cli']).toMatchObject({ state: 'ready' });
+    expect(host.requests.at(-1)).toMatchObject({ refresh: true });
+  });
+
   it('asks again when the cached answer is old', async () => {
     let host!: ReturnType<typeof installNativeHost>;
     const old = { bridge: 'missing', engines: {}, checkedAt: Date.now() - 6 * 60_000 };

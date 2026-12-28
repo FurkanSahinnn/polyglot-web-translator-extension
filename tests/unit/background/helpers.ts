@@ -71,7 +71,7 @@ export function sendMessage(fake: WorkerFake, message: unknown, sender: Sender):
 }
 
 /** Open a translate port as `sender` and collect what comes back. */
-export function openTranslatePort(fake: WorkerFake, request: TranslateRequest, sender: Sender = contentSender()) {
+export function openTranslatePort(fake: WorkerFake, request: TranslateRequest, sender: Sender = pageSender()) {
   const [near, far] = FakePort.pair('polyglot-translate', sender);
   const messages: TranslatePortMessage[] = [];
   const finished = new Promise<Extract<TranslatePortMessage, { type: 'finish' }>['response']>((resolve) => {

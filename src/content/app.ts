@@ -47,8 +47,9 @@ let offered: Selected | null = null;
 /* -------------------------------------------------------------------------- */
 
 async function translate(selected: Selected, focusCard: boolean): Promise<void> {
-  // The same request again while its card is still loading: nothing to restart.
-  if (job?.loading && job.card && job.selected.text === selected.text) return;
+  // The same request again while it is still running: nothing to restart. The side
+  // panel may be the one showing it.
+  if (job?.loading && job.selected.text === selected.text) return;
 
   dismiss();
   const mine: Job = { selected, card: null, loading: true, hidden: false, cancel: () => undefined };

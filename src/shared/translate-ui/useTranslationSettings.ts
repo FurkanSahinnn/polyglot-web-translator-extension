@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { runtime } from '../browser-api';
-import { DEFAULT_PREFERENCES, PROVIDER_IDS, STORAGE_KEYS, isLocalProvider } from '../constants';
+import {
+  DEFAULT_PREFERENCES,
+  LOCAL_PROVIDER_IDS,
+  PROVIDER_IDS,
+  STORAGE_KEYS,
+  isLocalProvider
+} from '../constants';
 import { getTranslations, type LanguageCode, type TranslationKeys } from '../i18n';
 import { reportError } from '../logger';
 import { getProviderReadiness, type Readiness } from '../readiness';
@@ -113,9 +119,15 @@ export function useTranslationSettings(): TranslationSettings {
     }
   }, []);
 
-  // Asking may start the bridge, so only when the answer matters here.
+  // Asking may start the bridge, so only when the answer matters here: a tool is
+  // in use, or someone who connected this computer may have fixed one since.
+  const { localStatus } = stored;
+  const connected = localStatus !== undefined && localStatus.bridge !== 'permission-needed';
   const needsLocalStatus =
-    !loading && (isLocalProvider(stored.preferences.defaultProvider) || !anyReady);
+    !loading &&
+    (!anyReady ||
+      isLocalProvider(stored.preferences.defaultProvider) ||
+      (connected && LOCAL_PROVIDER_IDS.some((id) => !readiness[id].ready)));
   useEffect(() => {
     if (needsLocalStatus) void checkLocal(false);
   }, [needsLocalStatus, checkLocal]);

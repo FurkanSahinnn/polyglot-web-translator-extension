@@ -201,17 +201,18 @@ describe('Gemini', () => {
 describe('error mapping', () => {
   it.each([
     [401, {}, 'auth', false],
-    [403, {}, 'auth', false],
+    [403, {}, 'forbidden', false],
     [403, { code: 'model_not_found' }, 'model-unavailable', false],
     [403, { metadata: { reasons: ['violence'] } }, 'refused', false],
     [400, { details: [{ reason: 'API_KEY_INVALID' }] }, 'auth', false],
     [400, { message: 'x/y is not a valid model ID' }, 'model-unavailable', false],
     [400, {}, 'provider-error', false],
-    [402, {}, 'rate-limited', false],
+    [402, {}, 'no-credit', false],
     [404, {}, 'model-unavailable', false],
     [408, {}, 'provider-error', true],
     [429, {}, 'rate-limited', true],
-    [429, { code: 'insufficient_quota' }, 'rate-limited', false],
+    [400, { message: 'Your credit balance is too low to access the API.' }, 'no-credit', false],
+    [429, { code: 'insufficient_quota' }, 'no-credit', false],
     [503, {}, 'provider-error', true],
     [529, {}, 'provider-error', true]
   ])('HTTP %i %j becomes %s', async (status, error, code, retryable) => {

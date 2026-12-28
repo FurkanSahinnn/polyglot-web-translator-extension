@@ -209,9 +209,14 @@ describe('automatic mode', () => {
     expect(of('openai').model).toBe('gpt-6-luna');
   });
 
-  it('stays on the model when the check failed for another reason', async () => {
+  it.each([
+    'network',
+    // The replacement would probably work, and might cost more.
+    'rate-limited',
+    'provider-error'
+  ])('stays on the model when the check failed with %s', async (errorCode) => {
     answer = (request) =>
-      request.type === 'VALIDATE_MODEL' ? { ok: false, errorCode: 'network' } : accept(request);
+      request.payload.model === 'gpt-5.4-mini' ? { ok: false, errorCode } : accept(request);
     await open(onOldModel);
     await settled();
     expect(probed()).toEqual(['gpt-5.4-mini']);

@@ -173,6 +173,10 @@ export function resolveLanguageName(code: string): string {
   return LANGUAGE_NAME_BY_CODE[code] ?? code;
 }
 
+export function isTargetLanguage(code: unknown): code is string {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(LANGUAGE_NAME_BY_CODE, code);
+}
+
 /**
  * Storage keys for chrome.storage
  */

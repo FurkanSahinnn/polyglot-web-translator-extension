@@ -326,7 +326,11 @@ export class ApiConnections extends Observable<ApiConnectionsState> {
       }
 
       firstFailure ??= verdict;
-      if (!TRY_ANOTHER_MODEL.has(verdict.problem.code)) break;
+      const { code } = verdict.problem;
+      // A model already in use is given up only when it is gone. A limit or a hiccup
+      // passes, and its replacement may cost more.
+      if (candidate.value === current && code !== 'model-unavailable') break;
+      if (!TRY_ANOTHER_MODEL.has(code)) break;
     }
 
     if (!firstFailure) {

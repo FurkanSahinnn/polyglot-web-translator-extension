@@ -1,5 +1,5 @@
 import type { Translator } from '@/shared/translate-ui/useTranslator';
-import type { HistoryEntry } from '@/shared/types';
+import type { HistoryEntry, PageTranslationPayload } from '@/shared/types';
 import { Composer } from '@/shared/translate-ui/Composer';
 import { ProviderNotice } from '@/shared/translate-ui/ProviderNotice';
 import { RunningCard } from '@/shared/translate-ui/RunningCard';
@@ -12,9 +12,11 @@ interface TranslateViewProps {
   translator: Translator;
   /** The window's newest translation, from here or from a page. */
   latest?: HistoryEntry;
+  /** Something a page in this window is waiting for. */
+  pageTranslation?: PageTranslationPayload;
 }
 
-export function TranslateView({ translator, latest }: TranslateViewProps) {
+export function TranslateView({ translator, latest, pageTranslation }: TranslateViewProps) {
   const { settings, state, readiness } = translator;
   const { t, language } = settings;
 
@@ -42,7 +44,20 @@ export function TranslateView({ translator, latest }: TranslateViewProps) {
       )}
 
       {state.phase === 'running' ? (
-        <RunningCard state={state} t={t} />
+        <RunningCard
+          provider={state.job.provider}
+          targetLang={state.job.targetLang}
+          startedAt={state.startedAt}
+          partial={state.partial}
+          t={t}
+        />
+      ) : pageTranslation ? (
+        <RunningCard
+          provider={pageTranslation.provider}
+          targetLang={pageTranslation.targetLang}
+          startedAt={pageTranslation.startedAt}
+          t={t}
+        />
       ) : shown ? (
         <section>
           <h2 className="mb-1.5 px-1 text-[13px] font-semibold text-slate-700 dark:text-slate-300">

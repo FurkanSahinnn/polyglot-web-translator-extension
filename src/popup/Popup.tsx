@@ -62,7 +62,15 @@ export default function Popup() {
                 problemId={readiness.ready ? undefined : PROBLEM_ID}
               />
               <ProviderNotice id={PROBLEM_ID} translator={translator} />
-              {state.phase === 'running' && <RunningCard state={state} t={t} />}
+              {state.phase === 'running' && (
+                <RunningCard
+                  provider={state.job.provider}
+                  targetLang={state.job.targetLang}
+                  startedAt={state.startedAt}
+                  partial={state.partial}
+                  t={t}
+                />
+              )}
               {state.phase === 'done' && (
                 <TranslationCard
                   result={state.result}

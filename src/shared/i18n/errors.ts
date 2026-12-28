@@ -26,6 +26,18 @@ export const errorsEn: Record<TranslationErrorCode, ErrorText> = {
     title: '{provider} rejected the API key',
     hint: 'Check the key in Settings, or create a new one.'
   },
+  forbidden: {
+    title: '{provider} didn’t allow this request',
+    hint: 'Your key, plan or region may not have access. The details say more.'
+  },
+  'no-credit': {
+    title: 'Your {provider} account is out of credit',
+    hint: 'Add credit in your {provider} account, or switch to another provider.'
+  },
+  'too-many-requests': {
+    title: 'Too many requests in one minute',
+    hint: 'Wait a minute, then try again.'
+  },
   'no-model': { title: 'No model chosen for {provider}', hint: 'Pick one in Settings.' },
   'model-unavailable': {
     title: 'This model isn’t available',
@@ -86,6 +98,18 @@ export const errorsTr: Record<TranslationErrorCode, ErrorText> = {
     title: '{provider} API anahtarını reddetti',
     hint: 'Ayarlardan anahtarı kontrol et veya yeni bir tane oluştur.'
   },
+  forbidden: {
+    title: '{provider} bu isteğe izin vermedi',
+    hint: 'Anahtarının, planının veya bölgenin erişimi olmayabilir. Ayrıntılarda daha fazla bilgi var.'
+  },
+  'no-credit': {
+    title: '{provider} hesabında kredi kalmadı',
+    hint: '{provider} hesabına kredi ekle veya başka bir sağlayıcıya geç.'
+  },
+  'too-many-requests': {
+    title: 'Bir dakikada çok fazla istek gönderildi',
+    hint: 'Bir dakika bekle, sonra tekrar dene.'
+  },
   'no-model': { title: '{provider} için model seçilmedi', hint: 'Ayarlardan bir model seç.' },
   'model-unavailable': {
     title: 'Bu model kullanılamıyor',
@@ -143,6 +167,7 @@ export const errorsTr: Record<TranslationErrorCode, ErrorText> = {
 
 const RETRYABLE: ReadonlySet<TranslationErrorCode> = new Set([
   'rate-limited',
+  'too-many-requests',
   'network',
   'timeout',
   'provider-error',

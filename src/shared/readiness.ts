@@ -51,7 +51,7 @@ function localReadiness(provider: LocalProviderType, status?: LocalStatusSnapsho
     case 'outdated':
       return { ready: false, reason: 'cli-outdated' };
     case 'error':
-      return { ready: false, reason: 'bridge-error' };
+      return { ready: false, reason: 'provider-error' };
     default:
       return { ready: false, reason: 'cli-missing' };
   }
