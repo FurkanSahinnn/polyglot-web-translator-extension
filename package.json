@@ -1,6 +1,6 @@
 {
   "name": "ai-translator-extension",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Multi-provider AI translation browser extension",
   "type": "module",
   "scripts": {
@@ -13,13 +13,18 @@
     "build:debug": "tsc && vite build --mode development --config vite.config.content.ts && vite build --mode development --config vite.config.background.ts && vite build --mode development && node scripts/verify-build.js",
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
-    "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
+    "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:bridge": "node --test bridge/test/"
   },
   "dependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/chrome": "^0.0.258",
     "@types/react": "^18.3.1",
     "@types/react-dom": "^18.3.0",
@@ -30,10 +35,12 @@
     "eslint": "^8.56.0",
     "eslint-plugin-react-hooks": "^4.6.0",
     "eslint-plugin-react-refresh": "^0.4.5",
+    "jsdom": "^26.1.0",
     "postcss": "^8.4.35",
     "tailwindcss": "^3.4.1",
     "typescript": "^5.3.3",
     "vite": "^6.4.1",
-    "vite-plugin-static-copy": "^3.1.4"
+    "vite-plugin-static-copy": "^3.1.4",
+    "vitest": "^3.2.7"
   }
 }

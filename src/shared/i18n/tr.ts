@@ -297,6 +297,9 @@ export const tr: TranslationKeys = {
 
   // Providers
   providers: {
+    'claude-cli': 'Claude Code',
+    'codex-cli': 'Codex',
+    'opencode-cli': 'OpenCode',
     gemini: 'Google Gemini',
     openai: 'OpenAI',
     claude: 'Anthropic Claude',

@@ -14,6 +14,10 @@ export default defineConfig({
           dest: '.'
         },
         {
+          src: 'public/_locales',
+          dest: '.'
+        },
+        {
           src: 'public/icons',
           dest: '.'
         }

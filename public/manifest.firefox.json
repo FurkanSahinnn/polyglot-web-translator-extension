@@ -1,12 +1,18 @@
 {
   "manifest_version": 3,
-  "name": "Polyglot Web Translator",
-  "version": "1.0.0",
-  "description": "Translate selected text using AI providers (Gemini, OpenAI, Claude, OpenRouter)",
+  "name": "__MSG_extName__",
+  "version": "2.0.0",
+  "description": "__MSG_extDescription__",
   "browser_specific_settings": {
     "gecko": {
       "id": "polyglot-web-translator@example.com",
-      "strict_min_version": "109.0"
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "websiteContent",
+          "authenticationInfo"
+        ]
+      }
     }
   },
   "icons": {
@@ -25,16 +31,23 @@
     }
   },
   "background": {
-    "scripts": ["background.js"],
+    "scripts": [
+      "background.js"
+    ],
     "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
       "exclude_matches": [
         "https://addons.mozilla.org/*"
       ],
-      "js": ["content-script.js"],
+      "js": [
+        "content-script.js"
+      ],
       "run_at": "document_end"
     }
   ],
@@ -67,13 +80,16 @@
   "commands": {
     "translate-selection": {
       "suggested_key": {
-        "default": "Ctrl+Shift+T",
-        "mac": "Command+Shift+T"
+        "default": "Alt+Shift+Y"
       },
-      "description": "Translate selected text"
+      "description": "__MSG_commandTranslate__"
     }
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
-  }
+  },
+  "default_locale": "en",
+  "optional_permissions": [
+    "nativeMessaging"
+  ]
 }

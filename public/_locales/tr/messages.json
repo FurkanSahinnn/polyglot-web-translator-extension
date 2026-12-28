@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Polyglot Web Translator"
+  },
+  "extDescription": {
+    "message": "Seçtiğin metni bilgisayarındaki Claude Code, Codex veya OpenCode ile ya da kendi API anahtarınla çevir."
+  },
+  "commandTranslate": {
+    "message": "Seçili metni çevir"
+  }
+}
