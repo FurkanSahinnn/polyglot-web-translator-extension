@@ -1,76 +1,24 @@
-/**
- * OpenRouter API Integration
- */
+/** OpenRouter: OpenAI's dialect in front of many vendors. */
 
-import { debug } from '@/shared/logger';
-import {
-  MAX_OUTPUT_TOKENS,
-  buildTranslationPrompt,
-  fetchWithTimeout,
-  finishOutput,
-  readApiError,
-  toProviderError,
-  type TranslationOutput
-} from './shared';
-import { OPENROUTER_HEADERS } from './openrouter-headers';
+import { chatCompletion } from './chat-completions';
+import type { Completion, CompletionRequest } from './completion';
 
-const PROVIDER = 'OpenRouter';
+/** Attribution shown on OpenRouter's activity dashboard. */
+export const OPENROUTER_HEADERS: Record<string, string> = {
+  'HTTP-Referer': 'https://github.com/FurkanSahinnn/polyglot-web-translator-extension',
+  'X-Title': 'Polyglot Web Translator'
+};
 
-interface ChatCompletionResponse {
-  choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
-  error?: { message?: string };
-}
+/** OpenRouter checks the balance against this figure, so asking for more shuts out small accounts. */
+const MAX_TOKENS = 8192;
 
-export async function translateWithOpenRouter(
-  text: string,
-  targetLang: string,
-  apiKey: string,
-  model: string
-): Promise<TranslationOutput> {
-  debug(`${PROVIDER}: translating ${text.length} chars with ${model}`);
-
-  const prompt = buildTranslationPrompt(text, targetLang);
-
-  try {
-    const response = await fetchWithTimeout('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-        ...OPENROUTER_HEADERS
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: prompt.system },
-          { role: 'user', content: prompt.user }
-        ],
-        temperature: 0.3,
-        max_tokens: MAX_OUTPUT_TOKENS
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error(await readApiError(response, PROVIDER));
-    }
-
-    const data = (await response.json()) as ChatCompletionResponse;
-
-    // OpenRouter can answer 200 with an error envelope when an upstream
-    // provider rejects the request.
-    if (data.error?.message) {
-      throw new Error(`${PROVIDER}: ${data.error.message}`);
-    }
-
-    const choice = data.choices?.[0];
-    const raw = choice?.message?.content?.trim();
-
-    if (!raw) {
-      throw new Error(`${PROVIDER} returned an empty translation`);
-    }
-
-    return finishOutput(raw, text, prompt, choice?.finish_reason === 'length');
-  } catch (error) {
-    throw toProviderError(PROVIDER, error);
-  }
+export function completeWithOpenRouter(request: CompletionRequest): Promise<Completion> {
+  return chatCompletion({
+    provider: 'OpenRouter',
+    url: 'https://openrouter.ai/api/v1/chat/completions',
+    headers: OPENROUTER_HEADERS,
+    request,
+    // Parameters a vendor does not support are dropped by OpenRouter.
+    params: { stream: true, temperature: 0.3, max_tokens: MAX_TOKENS }
+  });
 }

@@ -5,8 +5,9 @@
  * Size and colour come from the parent via `className` sizing and text colour.
  */
 
-import type { ReactNode } from 'react';
-import type { ProviderType } from './types';
+import { useId, type ReactNode } from 'react';
+import { PROVIDERS, isLocalProvider } from './constants';
+import type { LocalProviderType, ProviderType } from './types';
 
 interface IconProps {
   className?: string;
@@ -27,14 +28,6 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
     >
       {children}
     </svg>
-  );
-}
-
-export function TranslateIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 0 1 6.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
-    </Svg>
   );
 }
 
@@ -180,6 +173,15 @@ export function ExternalLinkIcon(props: IconProps) {
   );
 }
 
+export function ComputerIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4M7.5 8.5l2 1.75-2 1.75M12 12h3" />
+    </Svg>
+  );
+}
+
 export function ChevronDownIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -192,15 +194,6 @@ export function ArrowRightIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M4 12h16M14 6l6 6-6 6" />
-    </Svg>
-  );
-}
-
-export function SparkleIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5 10.2 12.7 4.5 10.8 10.2 9 12 3.5Z" />
-      <path d="M18.5 3v3M20 4.5h-3" />
     </Svg>
   );
 }
@@ -219,52 +212,6 @@ export function EyeOffIcon(props: IconProps) {
     <Svg {...props}>
       <path d="M9.9 5.7A9.9 9.9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.2 4M6.4 7.6A16.9 16.9 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1" />
       <path d="M10 10a2.8 2.8 0 0 0 4 4M3 3l18 18" />
-    </Svg>
-  );
-}
-
-export function BookIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 7.2C10.6 5.7 8.6 5 6 5H3v12h3.5c2.3 0 4.2.6 5.5 1.8" />
-      <path d="M12 7.2C13.4 5.7 15.4 5 18 5h3v12h-3.5c-2.3 0-4.2.6-5.5 1.8" />
-      <path d="M12 7.2v11.6" />
-    </Svg>
-  );
-}
-
-export function SoundIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M4 9.5h3L11.5 6v12L7 14.5H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" />
-      <path d="M15 9.5a3.6 3.6 0 0 1 0 5M17.8 7a7.2 7.2 0 0 1 0 10" />
-    </Svg>
-  );
-}
-
-export function TagIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3.5 11.6V4.5a1 1 0 0 1 1-1h7.1a2 2 0 0 1 1.4.6l7 7a2 2 0 0 1 0 2.8l-6.1 6.1a2 2 0 0 1-2.8 0l-7-7a2 2 0 0 1-.6-1.4Z" />
-      <path d="M7.5 7.5v.01" />
-    </Svg>
-  );
-}
-
-export function SynonymIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M4 8h13M13 4l4 4-4 4" />
-      <path d="M20 16H7m4 4-4-4 4-4" />
-    </Svg>
-  );
-}
-
-export function AntonymIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M3 12h6M9 8l-4 4 4 4" />
-      <path d="M21 12h-6m0-4 4 4-4 4" />
     </Svg>
   );
 }
@@ -403,6 +350,83 @@ export function ProviderLogo({ provider, className }: IconProps & { provider: Pr
     case 'openrouter':
       return <OpenRouterLogo className={className} />;
     default:
-      return null;
+      return <InitialsMark initials={LOCAL_INITIALS[provider]} className={className} />;
   }
+}
+
+/** Plain letters on purpose: these vendors' logos are not ours to use as product marks. */
+const LOCAL_INITIALS: Record<LocalProviderType, string> = {
+  'claude-cli': 'CC',
+  'codex-cli': 'Cx',
+  'opencode-cli': 'OC'
+};
+
+function InitialsMark({ initials, className }: IconProps & { initials: string }) {
+  return (
+    <svg className={className ?? 'h-5 w-5'} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <text
+        x="12"
+        y="12.5"
+        fill="currentColor"
+        fontSize="15"
+        fontWeight="700"
+        letterSpacing="-0.4"
+        textAnchor="middle"
+        dominantBaseline="central"
+      >
+        {initials}
+      </text>
+    </svg>
+  );
+}
+
+/** Square tile that identifies a provider in lists. CLIs get a neutral one. */
+export function ProviderTile({ provider, className }: IconProps & { provider: ProviderType }) {
+  const local = isLocalProvider(provider);
+  return (
+    <span
+      className={`flex shrink-0 items-center justify-center rounded-lg ${className ?? 'h-9 w-9'} ${
+        local
+          ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-100'
+          : 'text-white'
+      }`}
+      style={local ? undefined : { backgroundColor: PROVIDERS[provider].accent }}
+      aria-hidden="true"
+    >
+      <ProviderLogo provider={provider} className={local ? 'h-3/4 w-3/4' : 'h-1/2 w-1/2'} />
+    </span>
+  );
+}
+
+/* ========================================================================== */
+/* Our own mark                                                               */
+/* ========================================================================== */
+
+/**
+ * The logo for small sizes. The full artwork has a wordmark and fine outlines that
+ * turn into a smudge below about 100 px.
+ */
+export function PolyglotMark({ className }: IconProps) {
+  const gradient = useId();
+  return (
+    <svg className={className ?? 'h-9 w-9'} viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#4f46e5" />
+          <stop offset="1" stopColor="#9333ea" />
+        </linearGradient>
+      </defs>
+      <rect width="36" height="36" rx="9" fill={`url(#${gradient})`} />
+      <g
+        fill="none"
+        stroke="#fff"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M7.5 11h12M13.5 8v3M17 11c-1.2 5-4.6 8.6-9 10.6M10.6 14.5c1.3 2.8 3.4 5 6 6.3" />
+        <path d="m17.5 28 5.5-12.5L28.5 28M19.5 24h7" />
+      </g>
+    </svg>
+  );
 }

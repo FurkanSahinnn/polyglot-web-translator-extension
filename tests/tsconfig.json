@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "allowJs": true,
+    "types": ["chrome", "node", "vite/client"]
+  },
+  "include": [".", "../playwright.config.ts", "../vitest.config.ts"],
+  "references": []
+}

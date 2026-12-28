@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Polyglot Web Translator"
+  },
+  "extDescription": {
+    "message": "Translate selected text with Claude Code, Codex or OpenCode on your computer, or with your own AI API key."
+  },
+  "commandTranslate": {
+    "message": "Translate selected text"
+  }
+}

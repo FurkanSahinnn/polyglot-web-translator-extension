@@ -48,6 +48,11 @@
     --tw-ring-offset-color: rgb(var(--surface-page));
   }
 
+  /* Headings that receive the focus from us, to be read aloud, are no controls. */
+  .heading-target:focus-visible {
+    box-shadow: none;
+  }
+
   /* Native controls should follow the active theme (dropdown lists, date
      pickers, the checkbox tick) — without this, dark mode selects render
      white popups on Windows. */
@@ -73,17 +78,17 @@
   }
 
   .field-hint {
-    @apply mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400;
+    @apply mt-1.5 text-[13px] leading-relaxed text-slate-600 dark:text-slate-400;
   }
 
   /* Shared shape for <input> / <select> / <textarea>. */
   .field-control {
     @apply block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900
-           placeholder:text-slate-400 transition-colors
+           placeholder:text-slate-500 transition-colors
            hover:border-slate-400
            focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:ring-offset-0
            disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400
-           dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500
+           dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400
            dark:hover:border-slate-600 dark:focus:border-brand-400
            dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500;
   }
@@ -95,9 +100,13 @@
   /* Native select needs room for the chevron we draw ourselves. */
   .field-select {
     @apply field-control cursor-pointer appearance-none bg-no-repeat pr-9;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20' stroke='%2394a3b8' stroke-width='1.75'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20' stroke='%2364748b' stroke-width='1.75'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
     background-position: right 0.6rem center;
     background-size: 1.15rem 1.15rem;
+  }
+
+  .dark .field-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20' stroke='%2394a3b8' stroke-width='1.75'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
   }
 
   .brand-gradient {

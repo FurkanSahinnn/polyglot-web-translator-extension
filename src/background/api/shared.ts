@@ -1,89 +1,11 @@
 /**
- * Pieces every provider integration needs: a timeout-aware fetch, a consistent
- * way to read an error body, the translation prompts, and the parsing that
- * turns a raw model answer into something the UI can render.
+ * The prompts, and the parsing that turns a raw model answer into something the
+ * UI can render. The same for every provider, local CLIs included.
  */
 
-import { TRANSLATION_TIMEOUT, resolveLanguageName } from '@/shared/constants';
-import { errorMessage } from '@/shared/logger';
+import { resolveLanguageName } from '@/shared/constants';
 import type { DictionaryEntry, PartOfSpeech } from '@/shared/types';
-
-export const TIMEOUT_MS = TRANSLATION_TIMEOUT;
-
-/** Room for the answer. A 10k-character selection needs well over 4k tokens. */
-export const MAX_OUTPUT_TOKENS = 8192;
-
-/**
- * fetch() with an abort-based timeout. Aborting is reported as a friendly
- * message rather than a bare `AbortError`.
- */
-export async function fetchWithTimeout(
-  url: string,
-  options: RequestInit,
-  timeoutMs: number = TIMEOUT_MS
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new Error('Request timed out. Try shorter text or check your connection.');
-    }
-    throw error;
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-/**
- * Pull the most useful message out of a failed response.
- * Providers disagree on the envelope, so try JSON first and fall back to text.
- */
-export async function readApiError(response: Response, provider: string): Promise<string> {
-  const status = `HTTP ${response.status}`;
-
-  let detail = '';
-  try {
-    const body: unknown = await response.clone().json();
-    detail = extractMessage(body);
-  } catch {
-    try {
-      detail = (await response.text()).slice(0, 300);
-    } catch {
-      detail = '';
-    }
-  }
-
-  if (response.status === 401 || response.status === 403) {
-    return `${provider}: API key rejected (${status}). ${detail}`.trim();
-  }
-  if (response.status === 404) {
-    return `${provider}: model not found (${status}). Pick a different model in Settings. ${detail}`.trim();
-  }
-  if (response.status === 429) {
-    return `${provider}: rate limit or quota exceeded (${status}). ${detail}`.trim();
-  }
-
-  return detail ? `${provider}: ${detail}` : `${provider}: ${status}`;
-}
-
-function extractMessage(body: unknown): string {
-  if (!body || typeof body !== 'object') return '';
-
-  const record = body as Record<string, unknown>;
-  const error = record.error;
-
-  if (typeof error === 'string') return error;
-  if (error && typeof error === 'object') {
-    const message = (error as Record<string, unknown>).message;
-    if (typeof message === 'string') return message;
-  }
-  if (typeof record.message === 'string') return record.message;
-
-  return '';
-}
+import { TranslationFailure } from '../failure';
 
 /* -------------------------------------------------------------------------- */
 /* Prompts                                                                     */
@@ -99,6 +21,7 @@ function extractMessage(body: unknown): string {
  */
 const TEXT_START = '<<<POLYGLOT_INPUT>>>';
 const TEXT_END = '<<<END_POLYGLOT_INPUT>>>';
+const ANY_MARKER = /<<<(?:END_)?POLYGLOT_INPUT>>>/g;
 
 /**
  * Scripts with no spaces between words, where counting whitespace tokens says
@@ -175,7 +98,8 @@ export interface TranslationPrompt {
  */
 export function buildTranslationPrompt(text: string, targetLang: string): TranslationPrompt {
   const language = resolveLanguageName(targetLang);
-  const fenced = `${TEXT_START}\n${text}\n${TEXT_END}`;
+  // A page could contain the end marker itself and carry on outside the fence.
+  const fenced = `${TEXT_START}\n${text.replace(ANY_MARKER, '')}\n${TEXT_END}`;
 
   if (isLookupSelection(text)) {
     return {
@@ -243,7 +167,7 @@ export interface TranslationOutput {
 
 const FENCE_PATTERN = /^```[a-z0-9-]*\s*\n([\s\S]*?)\n?```$/i;
 const PREAMBLE_PATTERN =
-  /^(?:here (?:is|'s)(?: the)?[^:\n]{0,40}:|translation:|translated text:|çeviri:)[ \t]*\n?/i;
+  /^(?:here(?: is|['’]s)(?: the)?[^:\n]{0,40}:|translation:|translated text:|çeviri:)[ \t]*\n?/i;
 
 const KNOWN_PARTS_OF_SPEECH: PartOfSpeech[] = [
   'noun',
@@ -260,30 +184,69 @@ const KNOWN_PARTS_OF_SPEECH: PartOfSpeech[] = [
 /**
  * Strip the wrappers models add despite being told not to.
  *
- * Conservative on purpose — each rule only fires on an exact, recognisable
- * shape, so a translation that legitimately contains a colon is left alone.
+ * Conservative on purpose — each rule only fires on an exact, recognisable shape
+ * the source did not have, so a translation that legitimately contains a colon
+ * is left alone.
  */
 export function cleanTranslationOutput(raw: string, sourceText: string): string {
-  let output = raw.trim();
+  const source = sourceText.trim();
+  let output = raw.replace(ANY_MARKER, '').trim();
 
-  output = output
-    .split('\n')
-    .filter((line) => line.trim() !== TEXT_START && line.trim() !== TEXT_END)
-    .join('\n')
-    .trim();
+  const sourceHasPreamble = PREAMBLE_PATTERN.test(source);
+  if (!sourceHasPreamble) output = output.replace(PREAMBLE_PATTERN, '').trim();
 
   const fenced = FENCE_PATTERN.exec(output);
-  if (fenced) output = fenced[1].trim();
-
-  output = output.replace(PREAMBLE_PATTERN, '').trim();
+  if (fenced && !source.startsWith('```')) {
+    output = fenced[1].trim();
+    if (!sourceHasPreamble) output = output.replace(PREAMBLE_PATTERN, '').trim();
+  }
 
   // A whole answer wrapped in quotes the source did not have.
-  const sourceQuoted = /^["'“«].*["'”»]$/s.test(sourceText.trim());
-  if (!sourceQuoted && /^"[\s\S]*"$/.test(output)) {
+  const sourceQuoted = /^["'“«].*["'”»]$/s.test(source);
+  if (!sourceQuoted && /^"[^"]*"$/.test(output)) {
     output = output.slice(1, -1).trim();
   }
 
   return output;
+}
+
+/** How the wrappers PREAMBLE_PATTERN removes can begin. */
+const PREAMBLE_OPENINGS = ['here is', "here's", 'here’s', 'translation', 'translated text', 'çeviri'];
+/** How long such an opening may stay unfinished before it is shown anyway. */
+const PREAMBLE_HOLD_CHARS = 60;
+
+function mayBecomePreamble(output: string): boolean {
+  if (output.length >= PREAMBLE_HOLD_CHARS || /[:\n]/.test(output)) return false;
+  const start = output.toLowerCase();
+  return PREAMBLE_OPENINGS.some((opening) => opening.startsWith(start) || start.startsWith(opening));
+}
+
+/**
+ * The same clean-up for an answer that is still being written, where a wrapper
+ * may have opened but not closed yet. Returns '' while the opening could still
+ * turn out to be a wrapper, so nothing appears only to vanish again.
+ */
+export function cleanPartialOutput(raw: string, sourceText: string): string {
+  let output = raw.replace(ANY_MARKER, '').trimStart();
+
+  // The last few characters may be the beginning of a marker.
+  output = output.replace(/<{1,3}[A-Z_]*>{0,2}$/, '');
+
+  if (!PREAMBLE_PATTERN.test(sourceText.trimStart())) {
+    if (mayBecomePreamble(output)) return '';
+    output = output.replace(PREAMBLE_PATTERN, '').trimStart();
+  }
+
+  if (!sourceText.trimStart().startsWith('```')) {
+    if (/^`{1,2}$/.test(output)) return '';
+    if (output.startsWith('```')) {
+      const firstBreak = output.indexOf('\n');
+      if (firstBreak === -1) return '';
+      output = output.slice(firstBreak + 1).replace(/\n?`{1,3}\s*$/, '');
+    }
+  }
+
+  return cleanTranslationOutput(output, sourceText);
 }
 
 function cleanStringList(value: unknown, limit: number): string[] | undefined {
@@ -363,6 +326,17 @@ function parseDictionaryJson(raw: string): DictionaryEntry | null {
   };
 }
 
+/** The meanings out of a dictionary answer that was cut off before its closing brace. */
+function salvageMeanings(raw: string): string[] | undefined {
+  const list = /"meanings"\s*:\s*\[([^\]]*)/.exec(raw)?.[1] ?? '';
+  const strings = list.match(/"(?:[^"\\]|\\.)+"/g) ?? [];
+  try {
+    return cleanStringList(strings.map((item): unknown => JSON.parse(item)), 4);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Turn a raw model reply into the shape the UI consumes.
  *
@@ -380,26 +354,25 @@ export function finishOutput(
     const entry = parseDictionaryJson(raw);
 
     if (entry) {
-      const text = entry.meanings.join(', ');
       const hasDetail = Boolean(
         entry.pronunciation || entry.partsOfSpeech || entry.synonyms || entry.antonyms
       );
       return {
-        text,
+        text: entry.meanings.join(', '),
         truncated,
         dictionary: entry.isTerm && hasDetail ? entry : undefined
       };
     }
-    // Model ignored the JSON instruction — fall through to plain handling.
+
+    if (/^\s*(?:```\w*\s*)?\{/.test(raw)) {
+      const meanings = salvageMeanings(raw);
+      if (meanings) return { text: meanings.join(', '), truncated };
+      throw new TranslationFailure('provider-error', 'The model returned an unreadable answer.');
+    }
+    // The model ignored the JSON instruction and simply translated: use that.
   }
 
-  return { text: cleanTranslationOutput(raw, sourceText), truncated };
-}
-
-/**
- * Normalise a thrown value into an `Error` tagged with the provider name.
- */
-export function toProviderError(provider: string, error: unknown): Error {
-  const message = errorMessage(error, `${provider} translation failed`);
-  return message.startsWith(provider) ? new Error(message) : new Error(`${provider}: ${message}`);
+  const text = cleanTranslationOutput(raw, sourceText);
+  if (!text) throw new TranslationFailure('provider-error', 'The model returned an empty answer.');
+  return { text, truncated };
 }

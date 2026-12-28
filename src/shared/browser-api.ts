@@ -51,26 +51,20 @@ export const storage = {
         settle(resolve, reject, undefined);
       });
     });
-  },
-
-  remove(keys: string | string[]): Promise<void> {
-    return new Promise((resolve, reject) => {
-      browserAPI.storage.local.remove(keys, () => {
-        settle(resolve, reject, undefined);
-      });
-    });
   }
 };
 
 /**
- * Type-safe runtime messaging API wrapper
+ * Longer than the worker's own limits for one-shot requests, the slowest being a
+ * model check on a local CLI that stays silent for 90 seconds. So this only
+ * catches a worker that died without answering.
  */
-/**
- * Longer than the 60s provider timeout, so a slow translation is never cut
- * short — this only catches a worker that died without answering.
- */
-const DEFAULT_MESSAGE_TIMEOUT_MS = 75_000;
+const DEFAULT_MESSAGE_TIMEOUT_MS = 120_000;
 
+/**
+ * Type-safe runtime messaging API wrapper. Translations do not go through here;
+ * see `translate-client.ts`.
+ */
 export const runtime = {
   /**
    * A service worker that is torn down mid-request never invokes its callback,
@@ -112,9 +106,7 @@ export const runtime = {
     } catch {
       /* no receiver — nothing to do */
     }
-  },
-
-  onMessage: browserAPI.runtime.onMessage
+  }
 };
 
 /**

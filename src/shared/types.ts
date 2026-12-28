@@ -1,22 +1,27 @@
 /**
  * Supported AI translation providers
  */
-export type ProviderType = 'gemini' | 'openai' | 'claude' | 'openrouter';
+export type ApiProviderType = 'gemini' | 'openai' | 'claude' | 'openrouter';
 
-/**
- * Provider configuration
- */
-export interface ProviderConfig {
-  name: ProviderType;
+/** Command-line tools on the user's own computer, reached through the bridge. */
+export type LocalProviderType = 'claude-cli' | 'codex-cli' | 'opencode-cli';
+
+export type ProviderType = ApiProviderType | LocalProviderType;
+
+interface ProviderConfigBase {
   displayName: string;
   /** Compact label for tight controls such as the popup's provider picker. */
   shortName: string;
-  /** Chat completions need a key for every provider we support. */
-  apiKeyRequired: boolean;
-  /** True when the model catalogue can be fetched without a key. */
-  modelsPublic: boolean;
   /** Brand colour the provider's logo sits on in Settings. */
   accent: string;
+}
+
+/** A provider reached over HTTPS with a key the user supplies. */
+export interface ApiProviderConfig extends ProviderConfigBase {
+  kind: 'api';
+  name: ApiProviderType;
+  /** True when the model catalogue can be fetched without a key. */
+  modelsPublic: boolean;
   /** Where the user creates a key. */
   consoleUrl: string;
   /** Shape of a valid key, shown as placeholder text. */
@@ -25,15 +30,18 @@ export interface ProviderConfig {
   freeTier: boolean;
 }
 
-/**
- * Translation request parameters
- */
-export interface TranslateParams {
-  text: string;
-  sourceLang?: string;
-  targetLang: string;
-  provider: ProviderType;
+/** A CLI the user installed and signed in to themselves. We never sign in for them. */
+export interface LocalProviderConfig extends ProviderConfigBase {
+  kind: 'local';
+  name: LocalProviderType;
+  /** Command the user runs in a terminal to sign in. */
+  loginCommand: string;
+  /** Command that installs the CLI. */
+  installCommand: string;
+  docsUrl: string;
 }
+
+export type ProviderConfig = ApiProviderConfig | LocalProviderConfig;
 
 /**
  * Grammatical category of a looked-up term. `other` catches anything the model
@@ -95,23 +103,16 @@ export interface HistoryEntry extends TranslationResult {
 }
 
 /**
- * Selected models for each provider
+ * Selected models for each provider. For local CLIs an empty value is valid and
+ * means "whatever the bridge uses by default for that CLI".
  */
-export interface SelectedModels {
-  gemini: string;
-  openai: string;
-  claude: string;
-  openrouter: string;
-}
+export type SelectedModels = Partial<Record<ProviderType, string>>;
 
 /**
  * How a finished translation is surfaced to the user.
  */
 export type DisplayMode = 'popup' | 'sidepanel' | 'both';
 
-/**
- * User preferences
- */
 /**
  * Who decides which model a provider translates with.
  *
@@ -130,7 +131,8 @@ export interface UserPreferences {
   displayMode: DisplayMode;
   enableFloatingButton: boolean;
   enableContextMenu: boolean;
-  autoDetectLanguage: boolean;
+  /** When false, finished translations are never written to history. */
+  saveHistory: boolean;
   selectedModels: SelectedModels;
   /** Per provider; absent means `auto`. */
   modelSelection: Partial<Record<ProviderType, ModelSelectionMode>>;
@@ -139,7 +141,7 @@ export interface UserPreferences {
 /**
  * API Keys storage
  */
-export type ApiKeys = Partial<Record<ProviderType, string>>;
+export type ApiKeys = Partial<Record<ApiProviderType, string>>;
 
 /**
  * Dynamic model item for dropdown
@@ -207,31 +209,36 @@ export interface AnthropicModelResponse {
 }
 
 /**
- * Extension storage structure
- */
-export interface ExtensionStorage {
-  apiKeys: ApiKeys;
-  preferences: UserPreferences;
-  history: HistoryEntry[];
-}
-
-/**
- * Message types for chrome.runtime.sendMessage
+ * Message types for chrome.runtime.sendMessage.
+ *
+ * Translations do NOT go through sendMessage: they stream over a port, see
+ * `translate-client.ts`. Storage is read and written through `store.ts`.
  */
 export type MessageType =
-  | 'TRANSLATE'
+  /** worker -> pages: a translation finished. TranslationBroadcastPayload */
   | 'TRANSLATION_BROADCAST'
-  | 'GET_SETTINGS'
-  | 'UPDATE_SETTINGS'
-  | 'GET_HISTORY'
-  | 'DELETE_HISTORY_ENTRY'
-  | 'CLEAR_HISTORY'
+  /** worker -> pages: a web page's translation began or ended. PageTranslationPayload */
+  | 'PAGE_TRANSLATION'
+  /** worker -> content scripts: PublicPreferences changed. PublicSettings */
+  | 'PUBLIC_SETTINGS_CHANGED'
+  /** content -> worker, answers PublicSettings. Never contains keys. */
+  | 'GET_PUBLIC_SETTINGS'
+  /** worker -> content: render a translation. ShowTranslationUiPayload */
   | 'SHOW_TRANSLATION_UI'
+  /** worker -> content: translate whatever is selected. */
   | 'TRANSLATE_SELECTION_COMMAND'
+  /** any -> worker. OpenSidePanelPayload */
   | 'OPEN_SIDE_PANEL'
+  /** any -> worker */
   | 'OPEN_OPTIONS_PAGE'
+  /** page -> worker, { provider: ApiProviderType, apiKey } -> ValidationResult */
   | 'VALIDATE_API_KEY'
-  | 'VALIDATE_MODEL';
+  /** page -> worker, ValidateModelPayload -> ModelCheckResult */
+  | 'VALIDATE_MODEL'
+  /** page -> worker, { refresh?: boolean } -> LocalStatusSnapshot */
+  | 'GET_LOCAL_STATUS'
+  /** page -> worker, { provider: LocalProviderType } -> LocalModelsResponse */
+  | 'GET_LOCAL_MODELS';
 
 /**
  * Message structure for extension communication
@@ -241,17 +248,37 @@ export interface ExtensionMessage<T = unknown> {
   payload: T;
 }
 
-/**
- * Translation request message payload
- */
-export interface TranslateMessagePayload {
-  text: string;
-  sourceLang?: string;
-  targetLang: string;
+/** The part of the settings a content script may see. */
+export interface PublicSettings {
+  preferences: UserPreferences;
+  /** A side panel is open in the window the asking tab lives in. */
+  sidePanelOpen: boolean;
+}
+
+export interface ValidateModelPayload {
   provider: ProviderType;
+  /** API providers only: the key being tried, which may not be saved yet. */
+  apiKey?: string;
   model: string;
-  /** Set by the surface that asked, so the background knows where to echo it. */
-  origin?: 'content' | 'extension-page';
+  targetLang: string;
+}
+
+export interface LocalModelsResponse {
+  models: DynamicModelItem[];
+  /** The model the bridge uses when none is chosen. */
+  defaultModel?: string;
+  error?: string;
+  errorCode?: TranslationErrorCode;
+}
+
+/**
+ * What a surface asks for. Omitted fields fall back to the saved preferences.
+ */
+export interface TranslateRequest {
+  text: string;
+  targetLang?: string;
+  provider?: ProviderType;
+  model?: string;
 }
 
 /**
@@ -260,27 +287,92 @@ export interface TranslateMessagePayload {
 export interface TranslationResponsePayload {
   success: boolean;
   result?: TranslationResult;
+  /** Technical detail in English, for a "details" line. Never the headline. */
   error?: string;
-  /** Machine-readable reason so the UI can offer the right recovery action. */
+  /** Always set when `success` is false; UI text comes from `i18n.errors`. */
   errorCode?: TranslationErrorCode;
+  /** Provider the attempt used, so the UI can name it. */
+  provider?: ProviderType;
 }
 
+/**
+ * Every way a translation can fail. Each has a localised title and hint in
+ * `i18n/errors.ts`, and `errorAction()` there says which button to offer.
+ */
 export type TranslationErrorCode =
-  | 'no-api-key'
-  | 'no-model'
-  | 'rate-limited'
-  | 'provider-error'
   | 'empty-text'
+  | 'too-long'
+  | 'no-api-key'
+  | 'auth'
+  /** The provider said no for a reason other than the key itself: region, permissions. */
+  | 'forbidden'
+  /** The account has nothing left to spend; waiting does not help. */
+  | 'no-credit'
+  | 'no-model'
+  | 'model-unavailable'
+  | 'rate-limited'
+  /** Our own cap, which protects the user from a page or a loop gone wrong. */
+  | 'too-many-requests'
+  | 'network'
+  | 'timeout'
+  | 'refused'
+  | 'provider-error'
+  | 'cancelled'
+  | 'bridge-permission'
+  | 'bridge-missing'
+  | 'bridge-outdated'
+  | 'bridge-error'
+  | 'cli-missing'
+  | 'cli-signed-out'
+  | 'cli-outdated'
+  | 'cli-unsafe'
   | 'unknown';
+
+/** State of the native messaging host, before any single CLI is considered. */
+export type BridgeState = 'permission-needed' | 'missing' | 'outdated' | 'error' | 'ready';
+
+export type LocalEngineState =
+  | 'ready'
+  | 'not-installed'
+  | 'signed-out'
+  /** Installed, but too old to run without tools, so we refuse to use it. */
+  | 'outdated'
+  | 'error';
+
+export interface LocalEngineStatus {
+  state: LocalEngineState;
+  version?: string;
+  path?: string;
+  /** Plan or sign-in method when the CLI reports one, e.g. "Max", "ChatGPT Plus". */
+  account?: string;
+  detail?: string;
+}
+
+/** Cached under STORAGE_KEYS.LOCAL_STATUS; written only by the worker. */
+export interface LocalStatusSnapshot {
+  bridge: BridgeState;
+  bridgeVersion?: string;
+  detail?: string;
+  engines: Partial<Record<LocalProviderType, LocalEngineStatus>>;
+  checkedAt: number;
+}
 
 /**
  * Payload the content script receives when a translation is requested for it.
  */
 export interface ShowTranslationUiPayload {
   text: string;
+}
+
+/** Lets the side panel show that something is on its way when the page shows no card. */
+export interface PageTranslationPayload {
+  id: string;
+  /** Ignore other windows' messages, as with TranslationBroadcastPayload. */
+  windowId?: number;
+  running: boolean;
   provider: ProviderType;
   targetLang: string;
-  model: string;
+  startedAt: number;
 }
 
 /**
@@ -288,6 +380,17 @@ export interface ShowTranslationUiPayload {
  */
 export interface TranslationBroadcastPayload {
   entry: HistoryEntry;
+  /**
+   * The window it was requested in. Broadcasts reach every window, so a page
+   * must ignore those of others; an incognito one would otherwise show up in a
+   * normal window's side panel.
+   */
+  windowId?: number;
+}
+
+/** The panel opens in this window; undefined asks for nothing. */
+export interface OpenSidePanelPayload {
+  windowId?: number;
 }
 
 /**
@@ -296,6 +399,7 @@ export interface TranslationBroadcastPayload {
 export interface ValidationResult {
   valid: boolean;
   error?: string;
+  errorCode?: TranslationErrorCode;
 }
 
 /**
@@ -308,17 +412,15 @@ export interface ModelCheckResult {
   /** The translated probe sentence, shown back as proof the pair works. */
   sample?: string;
   error?: string;
+  errorCode?: TranslationErrorCode;
 }
-
-/** How far a provider has got towards being usable. */
-export type ConnectionStatus = 'empty' | 'checking' | 'valid' | 'invalid';
 
 /**
  * Cached verification results, so reopening Settings does not re-run a paid
  * model probe for a pair that was already proven to work.
  */
 export interface ProviderCheck {
-  /** Tail of the key that was checked; a different key invalidates the entry. */
+  /** Tail of the key that was checked; a different key invalidates the entry. Empty for CLIs. */
   keyFingerprint: string;
   keyValid: boolean;
   keyError?: string;

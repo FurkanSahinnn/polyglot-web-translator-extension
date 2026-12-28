@@ -1,138 +1,119 @@
-# Privacy Policy & Terms of Use
+# Privacy and terms
 
-**Polyglot Web Translator** is a free, open-source, non-commercial browser extension that prioritizes user privacy and transparency.
+[Türkçe](#gizlilik)
 
----
+Polyglot Web Translator is free and open source. It has no server, no account, no analytics and no tracking.
+Its developer never receives your texts, keys, settings or history.
 
-## 🔒 Privacy Policy
+## What leaves your browser
 
-### Zero-Data Collection
+Only what you ask Polyglot to translate, and only when you ask:
 
-- **We do not collect any user data.** The developer has absolutely no access to your translated texts, browsing history, or any personal information.
-- **No analytics or tracking.** This extension does not include any analytics services, telemetry, or tracking mechanisms.
-- **No accounts required.** You don't need to create an account or provide any personal information to use this extension.
+- **With an API key**, the text goes from your browser directly to the provider you chose: Google, OpenAI,
+  Anthropic or OpenRouter. The key is sent along to identify you. Polyglot also uses it to list the
+  available models and to translate a short test sentence.
+- **With a tool on this computer**, the text goes to Claude Code, Codex or OpenCode through a small program
+  called the bridge. The tool sends it to its own AI service under your account. Polyglot never sees your
+  password and does not read the tool's credentials.
 
-### Local Storage Only
+That company's terms and privacy policy apply to the text. Do not translate anything you would not give to
+it. Some free models may use what you send for training.
 
-- **All data stays on your device.** Your API keys, preferences, and translation history are stored exclusively in your browser's local storage (`chrome.storage.local`).
-- **Your API keys are never transmitted to us.** We have no server infrastructure to receive or store your credentials.
-- **You have full control.** You can view, export, or delete your data at any time through the extension settings.
+To show its button, Polyglot runs on the web pages you visit and notices when you select text. The selection
+stays in your browser until you start a translation.
 
-### Direct Communication
+## What is stored on your computer
 
-- **No intermediary servers.** When you translate text, the request is sent directly from your browser to the AI service provider (Google, OpenAI, Anthropic, or OpenRouter).
-- **Serverless architecture.** This extension operates entirely within your browser. There is no backend server, no database, and no cloud infrastructure maintained by the developer.
-- **End-to-end privacy.** Your data travels directly between you and the AI provider you choose to use.
+- **In your browser profile:** settings, API keys, the results of key and tool checks, and your last 100
+  translations. You can delete the history or stop saving it in the settings. Translations from private
+  windows are never saved. Nothing is synchronised. Removing the extension deletes all of it.
+- **By the bridge, if you install it:** its program files, your bridge settings, and a small log with events
+  and error messages but no texts or translations. `polyglot-bridge uninstall` removes them.
 
----
+**API keys are not encrypted**, because browsers give extensions no safe place for secrets. Someone who can
+use your browser profile or read your files could read the keys. Do not save them on a shared computer, and
+set a spending limit with your provider.
 
-## ⚠️ Disclaimer & Cost Warning
+## Permissions
 
-### BYOK - Bring Your Own Key
+| Permission | Why |
+|---|---|
+| Access to web pages | To show the button and the card where you select text |
+| Access to the four providers' addresses | To send your text to the one you chose |
+| Storage | For the settings, keys and history described above |
+| Context menu, notifications, side panel | For the right-click entry, a message when a page cannot be translated, and the panel |
+| Active tab, scripting | To make the menu and the shortcut work on pages that were open before you installed Polyglot |
+| Communicate with programs on this computer | Only for local tools, and only after you allow it. You can take it back in the settings |
 
-- **This tool is an interface only.** Polyglot Web Translator provides a convenient way to access AI translation services. It does not provide the AI services themselves.
-- **You must provide your own API keys.** To use this extension, you need to obtain API keys from the respective AI service providers (Google AI Studio, OpenAI, Anthropic, or OpenRouter).
-- **API costs are your responsibility.** Each translation request consumes tokens/credits from your API account. You are solely responsible for monitoring your usage and managing your API costs.
+## Costs and responsibility
 
-### No Liability
+Every translation uses credit with your API provider or counts toward the plan of the tool you use. These
+costs are yours, and so is checking that your subscription's terms allow this use. Polyglot is not affiliated
+with Anthropic, OpenAI, OpenCode, Google or OpenRouter.
 
-- **Use at your own risk.** The developer cannot be held liable for:
-  - Any API usage costs or unexpected charges
-  - Incorrect, inaccurate, or inappropriate translations produced by AI models
-  - Any damages arising from the use or inability to use this extension
-  - Loss of data or API key exposure due to browser vulnerabilities
-- **AI translations are not perfect.** Machine translations may contain errors. Do not rely on this tool for critical, legal, medical, or official translations.
+Translations can be wrong. Do not rely on them for legal, medical or other important matters. The software is
+provided as is, without warranty, under the [MIT License](LICENSE).
 
-### MIT License
+Questions? [Open an issue](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/issues).
 
-This software is provided **"AS-IS"** under the MIT License without warranty of any kind, express or implied. See the [LICENSE](LICENSE) file for full details.
-
----
-
-## 🔗 Links
-
-- **Source Code:** [GitHub Repository](https://github.com/FurkanSahinnn/polyglot-web-translator-extension)
-- **Report Issues:** [GitHub Issues](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/issues)
-- **Support:** [Buy Me a Coffee](https://buymeacoffee.com/furkansahinnn)
-- **License:** [MIT License](LICENSE)
-
----
-
-## 📧 Contact
-
-For questions or concerns about this privacy policy, please open an issue on the GitHub repository.
+*Last updated: December 2026*
 
 ---
 
-*Last updated: January 2026*
+# Gizlilik
 
----
----
+Polyglot Web Translator ücretsiz ve açık kaynaklıdır. Sunucusu, hesabı, analiz veya izleme sistemi yoktur.
+Geliştiricisi metinlerinizi, anahtarlarınızı, ayarlarınızı ve geçmişinizi hiçbir zaman almaz.
 
-# Gizlilik Politikası ve Kullanım Koşulları
+## Tarayıcınızdan ne çıkar
 
-**Polyglot Web Translator**, kullanıcı gizliliğine ve şeffaflığa öncelik veren ücretsiz, açık kaynaklı, ticari amaç gütmeyen bir tarayıcı eklentisidir.
+Yalnızca çevrilmesini istediğiniz metin, yalnızca siz istediğinizde:
 
----
+- **API anahtarıyla** metin, tarayıcınızdan doğrudan seçtiğiniz sağlayıcıya gider: Google, OpenAI, Anthropic
+  veya OpenRouter. Sizi tanıtmak için anahtar da gönderilir. Polyglot anahtarı ayrıca modelleri listelemek ve
+  kısa bir deneme cümlesi çevirmek için kullanır.
+- **Bu bilgisayardaki bir araçla** metin, köprü adlı küçük bir program üzerinden Claude Code, Codex veya
+  OpenCode'a gider. Araç da onu sizin hesabınızla kendi yapay zekâ hizmetine gönderir. Polyglot parolanızı
+  görmez, aracın oturum bilgilerini okumaz.
 
-## 🔒 Gizlilik Politikası
+Metin için o şirketin koşulları ve gizlilik politikası geçerlidir. Ona vermek istemeyeceğiniz bir şeyi
+çevirmeyin. Bazı ücretsiz modeller gönderdiklerinizi eğitim için kullanabilir.
 
-### Sıfır Veri Toplama
+Polyglot, düğmesini gösterebilmek için ziyaret ettiğiniz sayfalarda çalışır ve metin seçtiğinizi fark eder.
+Seçtiğiniz metin, siz çeviriyi başlatana kadar tarayıcınızda kalır.
 
-- **Hiçbir kullanıcı verisi toplamıyoruz.** Geliştirici olarak, çevrilen metinlerinize, tarama geçmişinize veya herhangi bir kişisel bilginize kesinlikle erişimimiz yoktur.
-- **Analitik veya izleme yok.** Bu eklenti herhangi bir analitik servisi, telemetri veya izleme mekanizması içermez.
-- **Hesap gerektirmez.** Bu eklentiyi kullanmak için hesap oluşturmanız veya herhangi bir kişisel bilgi vermeniz gerekmez.
+## Bilgisayarınızda ne saklanır
 
-### Yalnızca Yerel Depolama
+- **Tarayıcı profilinizde:** ayarlar, API anahtarları, anahtar ve araç kontrollerinin sonuçları ve son 100
+  çeviriniz. Geçmişi ayarlardan silebilir veya kapatabilirsiniz. Gizli pencerelerdeki çeviriler hiçbir zaman
+  kaydedilmez. Hiçbir şey eşitlenmez. Eklentiyi kaldırınca hepsi silinir.
+- **Kurduysanız köprü tarafından:** program dosyaları, köprü ayarlarınız ve olaylarla hata iletilerini içeren
+  küçük bir günlük. Günlükte metin veya çeviri bulunmaz. `polyglot-bridge uninstall` bunları kaldırır.
 
-- **Tüm veriler cihazınızda kalır.** API anahtarlarınız, tercihleriniz ve çeviri geçmişiniz yalnızca tarayıcınızın yerel deposunda (`chrome.storage.local`) saklanır.
-- **API anahtarlarınız asla bize iletilmez.** Kimlik bilgilerinizi almak veya saklamak için herhangi bir sunucu altyapımız yoktur.
-- **Tam kontrole sahipsiniz.** Verilerinizi eklenti ayarları üzerinden istediğiniz zaman görüntüleyebilir, dışa aktarabilir veya silebilirsiniz.
+**API anahtarları şifrelenmez**, çünkü tarayıcılar eklentilere gizli bilgiler için güvenli bir yer sunmaz.
+Tarayıcı profilinizi kullanabilen veya dosyalarınızı okuyabilen biri anahtarları da okuyabilir. Anahtarları
+ortak bir bilgisayarda saklamayın ve sağlayıcınızda harcama sınırı koyun.
 
-### Doğrudan İletişim
+## İzinler
 
-- **Aracı sunucu yok.** Metin çevirdiğinizde, istek doğrudan tarayıcınızdan AI servis sağlayıcısına (Google, OpenAI, Anthropic veya OpenRouter) gönderilir.
-- **Sunucusuz mimari.** Bu eklenti tamamen tarayıcınız içinde çalışır. Geliştirici tarafından işletilen bir backend sunucusu, veritabanı veya bulut altyapısı yoktur.
-- **Uçtan uca gizlilik.** Verileriniz yalnızca sizinle kullanmayı seçtiğiniz AI sağlayıcısı arasında seyahat eder.
+| İzin | Neden |
+|---|---|
+| Web sayfalarına erişim | Metin seçtiğiniz yerde düğmeyi ve kartı göstermek için |
+| Dört sağlayıcının adreslerine erişim | Metni seçtiğiniz sağlayıcıya göndermek için |
+| Depolama | Yukarıdaki ayarlar, anahtarlar ve geçmiş için |
+| Sağ tık menüsü, bildirimler, yan panel | Menüdeki seçenek, çevrilemeyen sayfalardaki ileti ve panel için |
+| Etkin sekme, betik çalıştırma | Menü ve kısayol, Polyglot'u kurmadan önce açılmış sayfalarda da çalışsın diye |
+| Bu bilgisayardaki programlarla iletişim | Yalnızca yerel araçlar için ve yalnızca siz izin verince. Ayarlardan geri alabilirsiniz |
 
----
+## Maliyet ve sorumluluk
 
-## ⚠️ Yasal Uyarı ve Maliyet Bildirimi
+Her çeviri, API sağlayıcınızdaki bakiyenizi veya kullandığınız aracın plan hakkını harcar. Bu maliyetler size
+aittir. Aboneliğinizin koşullarının bu kullanıma izin verdiğini kontrol etmek de size düşer. Polyglot'un
+Anthropic, OpenAI, OpenCode, Google veya OpenRouter ile bağlantısı yoktur.
 
-### BYOK - Kendi Anahtarınızı Getirin
+Çeviriler yanlış olabilir. Hukuki, tıbbi veya başka önemli konularda onlara güvenmeyin. Yazılım, [MIT
+Lisansı](LICENSE) altında, olduğu gibi ve garantisiz sunulur.
 
-- **Bu araç yalnızca bir arayüzdür.** Polyglot Web Translator, AI çeviri hizmetlerine erişmenin uygun bir yolunu sunar. AI hizmetlerinin kendisini sağlamaz.
-- **Kendi API anahtarlarınızı sağlamalısınız.** Bu eklentiyi kullanmak için ilgili AI servis sağlayıcılarından (Google AI Studio, OpenAI, Anthropic veya OpenRouter) API anahtarları edinmeniz gerekir.
-- **API maliyetleri sizin sorumluluğunuzdadır.** Her çeviri isteği, API hesabınızdaki token/krediyi tüketir. Kullanımınızı izlemek ve API maliyetlerinizi yönetmek tamamen sizin sorumluluğunuzdadır.
+Sorularınız için [bir kayıt açın](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/issues).
 
-### Sorumluluk Reddi
-
-- **Riski kendiniz üstlenirsiniz.** Geliştirici şunlardan sorumlu tutulamaz:
-  - Herhangi bir API kullanım maliyeti veya beklenmeyen ücretler
-  - AI modelleri tarafından üretilen yanlış, hatalı veya uygunsuz çeviriler
-  - Bu eklentinin kullanımından veya kullanılamamasından kaynaklanan herhangi bir zarar
-  - Tarayıcı güvenlik açıkları nedeniyle veri kaybı veya API anahtarı ifşası
-- **AI çevirileri mükemmel değildir.** Makine çevirileri hatalar içerebilir. Kritik, yasal, tıbbi veya resmi çeviriler için bu araca güvenmeyin.
-
-### MIT Lisansı
-
-Bu yazılım, açık veya zımni herhangi bir garanti olmaksızın MIT Lisansı altında **"OLDUĞU GİBİ"** sunulmaktadır. Tam ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
-
----
-
-## 🔗 Bağlantılar
-
-- **Kaynak Kodu:** [GitHub Deposu](https://github.com/FurkanSahinnn/polyglot-web-translator-extension)
-- **Sorun Bildirin:** [GitHub Issues](https://github.com/FurkanSahinnn/polyglot-web-translator-extension/issues)
-- **Destek:** [Buy Me a Coffee](https://buymeacoffee.com/furkansahinnn)
-- **Lisans:** [MIT Lisansı](LICENSE)
-
----
-
-## 📧 İletişim
-
-Bu gizlilik politikası hakkında sorularınız veya endişeleriniz için lütfen GitHub deposunda bir issue açın.
-
----
-
-*Son güncelleme: Ocak 2026*
+*Son güncelleme: Aralık 2026*
